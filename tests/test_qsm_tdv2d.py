@@ -5,6 +5,7 @@ CPU tests of the QSM wrapper (qsm_tdv2d.py). Run from the repository root:
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -159,6 +160,38 @@ def test_rows_reused_only_with_the_same_nmapg_cap():
     assert q.reusable_nrmse(row, 300, True, 1000) is None
     old = {k: v for k, v in row.items() if k != "nmapg_max_iter"}
     assert q.reusable_nrmse(old, 300, True, 10) is None
+
+
+def test_100_iterations_without_early_stop_nonlinear_by_default():
+    # both data models run the 100 iterations: the linear one used to stop after two NRMSE rises, a transient in Sim2
+    rng = np.random.default_rng(0)
+    chi = rng.normal(0, 0.03, (16, 16, 16)).astype(np.float32)
+    datos = q.qsm3d.prepara_datos(chi, np.full(chi.shape, 0.3), np.ones(chi.shape), chi, np.ones(chi.shape, bool))
+    calls, admm = [], q.qsm3d.admm_wtdv
+
+    def spy(denoisers, datos, **kw):
+        calls.append(kw)
+        return admm(denoisers, datos, **{**kw, "max_iter": min(kw["max_iter"], 2)})
+
+    changes = [(q, "load_tdv", lambda *a: None), (q, "load_subject", lambda s: datos), (q.qsm3d, "admm_wtdv", spy),
+               (q, "variational_denoiser", lambda r, m, t, log: lambda v: log.append({"iters": 1, "converged": True}) or v)]
+    before = [(o, n, getattr(o, n)) for o, n, _ in changes]
+    argv = sys.argv
+    try:
+        for o, n, f in changes:
+            setattr(o, n, f)
+        for extra in ([], ["--data_model", "linear"]):
+            calls.clear()
+            with tempfile.TemporaryDirectory() as d:
+                sys.argv = ["qsm_tdv2d.py", "--subject", "cosmos", "--targets", "0.04", "--output", f"{d}/x.jsonl",
+                            "--save_chi", d, *extra]
+                q.main()
+            assert calls[-1]["max_iter"] == 100 and not calls[-1].get("subidas_para_cortar")
+            assert calls[-1].get("datos_modelo", "lineal") == ("lineal" if extra else "nolineal")
+    finally:
+        sys.argv = argv
+        for o, n, f in before:
+            setattr(o, n, f)
 
 
 if __name__ == "__main__":

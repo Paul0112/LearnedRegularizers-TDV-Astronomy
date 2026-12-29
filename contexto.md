@@ -3,7 +3,7 @@
 NRMSE % / XSIM. Casi todo es un sujeto y una semilla, con α, μ̃ o la fuerza elegidos mirando la referencia. Actualizado el 29-12-2026.
 La línea base (TV y cada red) está en la tabla «Resultados» de `readme.md`.
 
-Salvo que la fila diga otra cosa: ADMM del código (2 pasos de nmAPG por vuelta; 120 vueltas en no lineal y 100 en lineal; μ₂ por
+Salvo que la fila diga otra cosa: ADMM rápido (2 pasos de nmAPG por vuelta; 120 vueltas en no lineal, hoy 100 en el código, y 100 en lineal; μ₂ por
 `mu2_rule`), μ̃ = 0.008 y λ = 1; en 2D, target 0.0424 (α 3.46 en COSMOS); en 3D, época 25 con α 2.45 y λ 0.125.
 «Tope 10» es el ADMM de antes: 10 pasos de nmAPG y μ₂ = 1, con 300 vueltas en no lineal. «Sin tope»: nmAPG hasta tolerancia 1e-2, 300 vueltas, μ₂ = 1.
 
@@ -25,7 +25,7 @@ Salvo que la fila diga otra cosa: ADMM del código (2 pasos de nmAPG por vuelta;
 | El α de la 2D (3.46) en la red 3D | COSMOS · no lineal · 3D | 36.46 / 0.749 | cada red tiene sus constantes |
 | Más vueltas o más fuerza | COSMOS · no lineal · 3D | a 300 vueltas, 29.55 / 0.815 (a 120, 29.26 / 0.819); con λ 0.25 y 0.5 a 300 vueltas, 30.88 / 0.807 y 33.67 / 0.778 | — |
 | α 3.46 fijo y μ̃ desde la fase, sin referencia (`--mu_phase`) | COSMOS / Sim2 · no lineal · 2D | red de los autores: 26.81 / 0.828 y 30.70 / 0.859. Red ciega: 27.69 / 0.818 y 32.85 / 0.826, contra 27.26 / 0.835 y 32.92 / 0.846 de buscar α con la referencia; 4 veces más rápida. Queda apagada | sus constantes son de la red de los autores |
-| Cortar el lineal tras 2 subidas del NRMSE | Sim2 · lineal · 2D de los autores | 40.00 / 0.803 al cortar en la vuelta 12, 40.08 / 0.852 en la 100 | es un transitorio, no una divergencia |
+| Cortar el lineal tras 2 subidas del NRMSE | Sim2 · lineal · 2D de los autores | 40.00 / 0.803 al cortar en la vuelta 12, 40.08 / 0.852 en la 100 | es un transitorio, no una divergencia: se quitó el corte |
 | In vivo | challenge 2016 · no lineal, tope 10 · 2D de los autores, α 3.46 | el ADMM mejora y después empeora con cualquier μ | la forma del error del dato, no el prior; abierto |
 
 El ADMM rápido no está probado in vivo.

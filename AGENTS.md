@@ -9,7 +9,7 @@ minutos y sin ajustar parámetros por sujeto.
 ## Evaluar
 - Una red se juzga por su QSM, no por el PSNR de denoising.
 - Siempre NRMSE y XSIM juntos; pesa algo más el XSIM.
-- El término de datos principal es el no lineal. En `qsm_tdv2d.py` hay que pedirlo: `--data_model nonlinear`.
+- El término de datos principal es el no lineal. Es el default; el lineal se pide con `--data_model linear`.
 - Decir si α y μ se eligieron mirando la referencia: eso es una cota optimista, no un resultado sin ajuste.
 - Separar lo medido, lo derivado y lo supuesto. Una causa que no se aisló es una hipótesis.
 

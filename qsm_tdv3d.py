@@ -1,7 +1,7 @@
 """ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro
 + 16 vóxeles). Igual a qsm_tdv2d.py salvo eso: el mismo ADMM rápido (tope 2, un intento por búsqueda, bf16,
 μ₂ por mu2_rule), μ por mu_rule. α fijo.
-COSMOS, época 25: 29.26 % / 0.819 en 228 s, contra 29.30 % / 0.820 en 2 039 s de antes.
+COSMOS, época 25: 29.26 % / 0.819 en 228 s y 120 vueltas, contra 29.30 % / 0.820 en 2 039 s de antes.
 
     CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --pesos X.pt --sujeto cosmos \
         --alpha 2.45 --lam 0.125
@@ -79,7 +79,7 @@ if __name__ == "__main__":
     p.add_argument("--alpha", type=float, required=True, help="ppm -> entrada de la red")
     p.add_argument("--mu_tilde", type=float, default=0.008)
     p.add_argument("--lam", type=float, default=1.0, help="multiplica R; lo que cuenta es lam·mu_tilde")
-    p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER["nonlinear"])
+    p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER)
     p.add_argument("--tope", type=int, default=qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"],
                    help="pasos de nmAPG por vuelta; con lam 0.125 basta 1 (COSMOS: 29.15 / 0.820 en 123 s)")
     p.add_argument("--salida", type=Path, default=SALIDA)

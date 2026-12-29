@@ -50,10 +50,9 @@ CHI_DIR = RESULTS / "chi_2d"
 # Training-TDV's grid on the simulated Sim2.
 MU_TILDE = 0.008
 FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
-# ADMM iterations: linear stops after 2 consecutive NRMSE rises (Training-TDV's protocol, only to
-# compare networks); non-linear improves with every iteration, so it runs to the cap.
-ADMM_ITER = {"linear": 100, "nonlinear": 120}
-RISES = {"linear": 2, "nonlinear": 0}  # consecutive NRMSE rises that stop the ADMM (0: never)
+# ADMM iterations, always all of them. Non-linear, from 100 to 120 the NRMSE only falls 0.02 in COSMOS and up to 0.14 in
+# Sim2. No stop when the NRMSE rises: in linear Sim2 it rises at the start and then falls to the end.
+ADMM_ITER = 100
 CROP_MARGIN = 16
 NMAPG_STEP = 1e-1
 NMAPG_TOL = 1e-2
@@ -66,11 +65,9 @@ NMAPG_TOL = 1e-2
 NMAPG_MAX_ITER = {"linear": 2, "nonlinear": 2}
 NMAPG_MAX_LS = 1
 # Target search to +-1 % NRMSE: steps of sqrt(2) in the target, the vertex of a parabola in
-# log(target) only if it predicts > SEARCH_GAIN_PP; the non-linear model ranks the candidates at
-# SEARCH_ITER_NONLINEAR iterations and runs only the best to ADMM_ITER
+# log(target) only if it predicts > SEARCH_GAIN_PP
 SEARCH_STEP = 2.0 ** 0.5
 SEARCH_GAIN_PP = 0.5
-SEARCH_ITER_NONLINEAR = 100
 DEFAULT_WEIGHTS = "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt"
 # Start of the target search: 0.03 * sqrt(2), Training-TDV's default target (the std of the
 # denoiser's input in the mask)
@@ -201,8 +198,6 @@ def run_subject(a, regularizer, subject, device):
     extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
     extra_admm["mu2"] = mu2_rule(datos, nonlinear)
 
-    final_iter = ADMM_ITER[a.data_model]
-
     def key(target):
         return f"{target:.6g}", f"{mu:.6g}"
 
@@ -217,9 +212,9 @@ def run_subject(a, regularizer, subject, device):
     def chi_file(target):
         return chi_dir / f"{subject}_{a.data_model}_t{target:.6g}.npz"
 
-    def known(target, iters):
+    def known(target):
         for row in done.get(key(target), []):
-            v = reusable_nrmse(row, iters, nonlinear, NMAPG_MAX_ITER[a.data_model])
+            v = reusable_nrmse(row, ADMM_ITER, nonlinear, NMAPG_MAX_ITER[a.data_model])
             if v is not None:
                 return v
         return None
@@ -229,9 +224,8 @@ def run_subject(a, regularizer, subject, device):
         return qsm3d.admm_wtdv([lambda v: v], datos, mu=mu, target_std=target, max_iter=1,
                                tol=-math.inf, device=device, **kw)["alpha"]
 
-    def evaluate(target, iters=None, save=False):
-        iters = iters or final_iter
-        v = known(target, iters)
+    def evaluate(target, save=False):
+        v = known(target)
         need_chi = save and chi_dir is not None and not chi_file(target).is_file()
         if v is not None and not need_chi:
             return v if math.isfinite(v) else math.inf
@@ -244,15 +238,14 @@ def run_subject(a, regularizer, subject, device):
         calls = []
         den = variational_denoiser(regularizer, NMAPG_MAX_ITER[a.data_model], NMAPG_TOL, calls)
         t0 = time.perf_counter()
-        r = qsm3d.admm_wtdv([den], datos, mu=mu, target_std=admm_target, max_iter=iters,
-                            subidas_para_cortar=RISES[a.data_model] or None, device=device,
-                            tol=-math.inf, **extra_admm)
+        r = qsm3d.admm_wtdv([den], datos, mu=mu, target_std=admm_target, max_iter=ADMM_ITER,
+                            device=device, tol=-math.inf, **extra_admm)
         seconds = time.perf_counter() - t0
         m = qsm3d.metricas_chi(r["chi"], datos)
         row = {
             "label": a.label, "weights": a.weights, "subject": subject, "target": target,
             "mu": mu, "mu2": extra_admm["mu2"], "alpha": r["alpha"], "stop_reason": r["motivo"],
-            "data_model": a.data_model, "admm_target": admm_target, "max_iter": iters,
+            "data_model": a.data_model, "admm_target": admm_target, "max_iter": ADMM_ITER,
             "nmapg_max_iter": NMAPG_MAX_ITER[a.data_model],
             "iterations": r["iteraciones"], "it_min": r["it_min"],
             "nrmse_pct": r["nrmse_final"], "nrmse_min_pct": r["nrmse_min"],
@@ -287,7 +280,7 @@ def run_subject(a, regularizer, subject, device):
         for t in a.targets.split(","):
             evaluate(float(t), save=True)
         return
-    t = search(lambda x: evaluate(x, SEARCH_ITER_NONLINEAR if nonlinear else None), a.search_start)
+    t = search(evaluate, a.search_start)
     best = evaluate(t, save=True)
     print(f"BEST {a.label} {subject} target={t:.6g} NRMSE {best:.2f} %", flush=True)
 
@@ -321,7 +314,7 @@ def main():
     p.add_argument("--weights", default=DEFAULT_WEIGHTS)
     p.add_argument("--label", default=None, help="default: the weights' file name without .pt")
     p.add_argument("--subject", default="cosmos,sim2", help="comma-separated: cosmos, sim2")
-    p.add_argument("--data_model", choices=("linear", "nonlinear"), default="linear",
+    p.add_argument("--data_model", choices=("linear", "nonlinear"), default="nonlinear",
                    help="nonlinear: FANSI's nlTV data term (radians); targets are then "
                         "*linear-equivalent*: each is converted to the non-linear target that gives "
                         "the same alpha (denoiser input scale) as the linear ADMM at that target")

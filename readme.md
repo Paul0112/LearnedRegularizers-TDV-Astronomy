@@ -31,7 +31,8 @@ Las métricas son NRMSE (%, menor es mejor) y XSIM (de 0 a 1, mayor es mejor), s
 COSMOS y Sim2 son sujetos simulados con referencia. NRMSE % / XSIM, un sujeto y una semilla por celda.
 
 Común a las tres redes: término de datos no lineal y el ADMM del código (2 pasos de nmAPG por vuelta, 120 vueltas,
-μ₂ = 1.5 × mediana de W²: 0.10 en COSMOS y 0.23 en Sim2). α, μ̃ y λ se eligieron mirando la referencia: son cotas optimistas.
+μ₂ = 1.5 × mediana de W²: 0.10 en COSMOS y 0.23 en Sim2). El código hace ahora 100
+vueltas: cambia ≤ 0.14 puntos de NRMSE. α, μ̃ y λ se eligieron mirando la referencia: son cotas optimistas.
 
 | Red | α | μ̃ | λ | COSMOS | Sim2 |
 |---|---|---|---|---|---|
@@ -106,12 +107,12 @@ Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamiento
 ## Reconstruir QSM
 
 ```
-# 2D, corte a corte. Sin --data_model el término de datos es el lineal; sin --targets busca el mejor target contra la referencia
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --data_model nonlinear --targets 0.0424
+# 2D, corte a corte. El término de datos es el no lineal (--data_model linear para el otro); sin --targets busca el mejor target contra la referencia
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --targets 0.0424
 
 # 2D sin ajustar nada por sujeto: α fijo y μ̃ calculado desde la fase (constantes medidas con la red de los autores)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt \
-    --data_model nonlinear --alphas 3.46 --mu_phase
+    --alphas 3.46 --mu_phase
 
 # 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
