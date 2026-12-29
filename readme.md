@@ -137,7 +137,7 @@ CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --weights RED_3D.pt --subject sim2
 ```
 
 - **El resultado** queda en `reconstrucciones/<sujeto>/<red>/`: la χ en `.npz` y un `.png` con los tres cortes centrales de la
-  reconstrucción, la referencia y la diferencia, en ±0.1 ppm, y al pie el α, el μ y el λ usados. Para dibujar un `.npz` que ya existe:
+  reconstrucción, la referencia y la diferencia, en ±0.1 ppm, y al pie el α, el μ y el λ usados y los segundos que tardó el ADMM. Para dibujar un `.npz` que ya existe:
   `python ver_chi.py reconstrucciones/cosmos/*/*.npz`.
 - **Los parámetros se ponen solos:** α sale de la red; μ, de la red y de la fase del sujeto; μ₂, del sujeto (arriba, «α y μ»).
 - **Una red nueva** corre con los valores provisorios de la nuestra y lo avisa. Para buscar los suyos: `--alpha`, o `--search` en 2D, que

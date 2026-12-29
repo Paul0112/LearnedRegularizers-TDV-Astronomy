@@ -97,12 +97,13 @@ def corre_sujeto(a, red, sujeto, device):
             print(f"{sujeto} it {t} NRMSE {nrmse:.2f} x_update {xu:.2f} | {time.time() - t0:.0f} s", flush=True)
 
     r = corre(denoiser_3d(red, a.tope, 1e-2, log), datos, sujeto, alpha, mu, a.iters, device, al_iterar)
+    segundos = time.time() - t0
     m = qsm3d.metricas_chi(r["chi"], datos)
     fila = dict(vars(a), output=str(a.output), subject=sujeto, alpha=alpha, mu=mu, mu2=qsm_tdv2d.mu2_rule(datos, True),
                 final=r["nrmse_final"], minimo=r["nrmse_min"], it_min=r["it_min"],
                 xsim=float(m["xsim"]), hfen=float(m["hfen_pct"]),
                 x_update_mediana20=float(np.median(r["x_update"][-20:])),
-                nmapg_media=float(np.mean([c["iters"] for c in log])), seg=time.time() - t0,
+                nmapg_media=float(np.mean([c["iters"] for c in log])), seg=segundos,
                 seg_por_it=(marca[a.iters - 1] - marca[1]) / max(a.iters - 2, 1),
                 gib=torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else None)
     print(json.dumps(fila), flush=True)
@@ -112,8 +113,8 @@ def corre_sujeto(a, red, sujeto, device):
                             "x_update": [float(x) for x in r["x_update"]]}) + "\n")
     archivo = archivo_chi(a.weights, sujeto, alpha, mu, a.lam, a.iters)
     archivo.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(archivo, chi=r["chi"].astype(np.float32), alpha=alpha, mu=mu, lam=a.lam)
-    print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m), alpha, mu, a.lam), flush=True)
+    np.savez_compressed(archivo, chi=r["chi"].astype(np.float32), alpha=alpha, mu=mu, lam=a.lam, seconds=segundos)
+    print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m), alpha, mu, a.lam, segundos), flush=True)
 
 
 if __name__ == "__main__":

@@ -310,10 +310,10 @@ def run_subject(a, regularizer, subject, device):
         if save and chi_dir is not None:
             chi_dir.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(chi_file(target), chi=r["chi"].astype(np.float32), target=target, mu=mu,
-                                alpha=r["alpha"], lam=1.0, nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
+                                alpha=r["alpha"], lam=1.0, seconds=seconds, nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
                                 weights=a.weights)
             print("figure:", guarda_figura(r["chi"], datos, chi_file(target), titulo_de(chi_file(target), m),
-                                           r["alpha"], mu, 1.0), flush=True)
+                                           r["alpha"], mu, 1.0, seconds), flush=True)
         print(f"{a.label} {subject} {a.data_model} target={target:g} mu={mu:g} | NRMSE "
               f"{row['nrmse_pct']:.2f} % (t={r['it_min']}, {r['motivo']}) XSIM {row['xsim']:.4f} "
               f"HFEN {row['hfen_pct']:.2f} % | nmAPG {row['nmapg_iters_mean']:.1f} mean iterations, "
