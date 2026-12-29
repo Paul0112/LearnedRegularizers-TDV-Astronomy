@@ -161,7 +161,7 @@ def test_weights_and_subject_are_enough():
 
         for name in (Path(q3.PESOS).name, "never_measured.pt"):
             alpha, mu = q3.alpha_y_mu(name, "sim2", None, None, 0.125, None)
-            assert alpha == q.OTHER_3D[0] and np.isclose(0.125 * mu, sum(q.OTHER_3D))  # lam * mu is the formula
+            assert alpha == q.OTHER_3D[0] and np.isclose(0.125 * mu, q.MU_ALPHA_3D + q.OTHER_3D[1])  # lam * mu is the formula
         assert q3.alpha_y_mu("r.pt", "sim2", None, 0.2, 0.125, None) == (q.OTHER_3D[0], 0.2)
         assert q3.alpha_y_mu("r.pt", "sim2", 2.0, None, 0.125, None) == (2.0, q.MU_TILDE * 10)
     finally:
@@ -208,6 +208,7 @@ def test_outputs_under_one_folder():
     assert q.chi_folder(q.CHI_DIR, "sim2", "red|a") == Path("reconstrucciones/sim2/red/a")
     assert q3.archivo_chi("w/red.pt", "cosmos", 2.45, 0.00056147, 0.125, 100) == Path(
         "reconstrucciones/cosmos/red/a2.45_mu0.0005615_lam0.125_it100.npz")
+    assert q3.archivo_chi("w/red.pt", "cosmos", 2.45, 0.00056147, 0.125, 100, clipping=False).stem.endswith("_noclip")
     ignored = (ROOT / ".gitignore").read_text().splitlines()
     assert f"{q.RESULTS}/" in ignored and f"{q.CHI_DIR}/" in ignored
 

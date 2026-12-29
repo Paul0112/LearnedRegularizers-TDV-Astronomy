@@ -1,6 +1,7 @@
 """ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro
 + 16 vóxeles). Igual a qsm_tdv2d.py salvo eso y los pasos de nmAPG por vuelta (TOPE): el mismo ADMM rápido (un
 intento por búsqueda, bf16, μ₂ por mu2_rule). α sale de la red (qsm_tdv2d.NETWORKS) y μ, de la fase del sujeto (mu_from_phase).
+Con --clipping (por defecto) la red no ve los valores extremos: ver denoiser_3d.
 
     CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --weights RED_3D.pt --subject cosmos
 """
@@ -38,14 +39,15 @@ def alpha_y_mu(pesos, sujeto, alpha, mu, lam, datos):
     """Sin --alpha, los de qsm_tdv2d.network_defaults, con μ dividido por λ. Con --alpha, μ por mu_rule. --mu reemplaza a cualquiera."""
     if alpha is not None:
         return alpha, mu if mu is not None else qsm_tdv2d.mu_rule(datos, True)
-    alpha, por_defecto = qsm_tdv2d.network_defaults(pesos, sujeto, datos, True, qsm_tdv2d.OTHER_3D)
+    alpha, por_defecto = qsm_tdv2d.network_defaults(pesos, sujeto, datos, True, qsm_tdv2d.OTHER_3D, qsm_tdv2d.MU_ALPHA_3D)
     return alpha, mu if mu is not None else por_defecto / lam
 
 
-def archivo_chi(pesos, sujeto, alpha, mu, lam, iters):
+def archivo_chi(pesos, sujeto, alpha, mu, lam, iters, clipping=True):
     lam = "" if lam == 1 else f"_lam{lam:g}"
+    sin = "" if clipping else "_noclip"
     return (qsm_tdv2d.chi_folder(qsm_tdv2d.CHI_DIR, sujeto, Path(pesos).stem)
-            / f"a{alpha:g}_mu{mu:.4g}{lam}_it{iters}.npz")
+            / f"a{alpha:g}_mu{mu:.4g}{lam}_it{iters}{sin}.npz")
 
 
 def carga_red(pesos, device):
@@ -57,8 +59,11 @@ def carga_red(pesos, device):
     return red.eval().to(memory_format=torch.channels_last_3d)
 
 
-def denoiser_3d(red, tope, tol, log, margen=MARGEN):
-    """v [Z, Y, X] -> argmin ½‖x − v‖² + R(x) sobre la caja de v ≠ 0 + margen, desde la salida anterior."""
+def denoiser_3d(red, tope, tol, log, margen=MARGEN, clipping=True):
+    """v [Z, Y, X] -> argmin ½‖x − v‖² + R(x) sobre la caja de v ≠ 0 + margen, desde la salida anterior.
+
+    Con `clipping` la red ve v entre −1 y 1, el rango de los T1 con que se entrenó, y lo que se pasa vuelve sin tocar. Sin
+    eso aplasta la calcificación de Sim2 y el error se reparte alrededor: 36.07 / 0.822 contra 33.23 / 0.828 (época 25, α 5.64)."""
     fisica, dato = Denoising(), L2(sigma=1.0)
     est = {"z": None, "caja": None}
 
@@ -67,7 +72,8 @@ def denoiser_3d(red, tope, tol, log, margen=MARGEN):
             i = torch.nonzero(v)
             est["caja"] = tuple(slice(max(int(a) - margen, 0), min(int(b) + 1 + margen, n))
                                 for a, b, n in zip(i.min(0).values, i.max(0).values, v.shape))
-        y = v[est["caja"]][None, None].contiguous(memory_format=torch.channels_last_3d)
+        visto = v.clamp(-1, 1) if clipping else v
+        y = visto[est["caja"]][None, None].contiguous(memory_format=torch.channels_last_3d)
         with torch.no_grad():
             z, st = reconstruct_nmAPG(y, fisica, dato, red, 1.0, qsm_tdv2d.NMAPG_STEP, tope, tol,
                                       x_init=y if est["z"] is None else est["z"], return_stats=True,
@@ -76,7 +82,7 @@ def denoiser_3d(red, tope, tol, log, margen=MARGEN):
         est["z"] = z
         out = torch.zeros_like(v)
         out[est["caja"]] = z[0, 0]
-        return out
+        return out + (v - visto)
     return denoiser
 
 
@@ -94,7 +100,7 @@ def evaluador(is3d, sigma):
     no cambian entre épocas (sigma: el ruido de entrenamiento, media cuadrática), así que sólo cambia la red."""
     alpha, lam = (qsm_tdv2d.OTHER_3D[0], LAM) if is3d else (qsm_tdv2d.OTHER_2D[0], 1.0)
     sujetos = {s: qsm_tdv2d.load_subject(s) for s in qsm_tdv2d.FASE}
-    mu = {s: qsm_tdv2d.mu_from_phase(d, True, alpha, sigma) / lam for s, d in sujetos.items()}
+    mu = {s: qsm_tdv2d.mu_from_phase(d, True, qsm_tdv2d.MU_ALPHA_3D if is3d else alpha, sigma) / lam for s, d in sujetos.items()}
     tope = TOPE if is3d else qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
 
     def evalua(red):
@@ -127,7 +133,7 @@ def corre_sujeto(a, red, sujeto, device):
         if t % 25 == 0:
             print(f"{sujeto} it {t} NRMSE {nrmse:.2f} x_update {xu:.2f} | {time.time() - t0:.0f} s", flush=True)
 
-    r = corre(denoiser_3d(red, a.tope, 1e-2, log), datos, sujeto, alpha, mu, a.iters, device, al_iterar)
+    r = corre(denoiser_3d(red, a.tope, 1e-2, log, clipping=a.clipping), datos, sujeto, alpha, mu, a.iters, device, al_iterar)
     segundos = time.time() - t0
     m = qsm3d.metricas_chi(r["chi"], datos)
     fila = dict(vars(a), output=str(a.output), subject=sujeto, alpha=alpha, mu=mu, mu2=qsm_tdv2d.mu2_rule(datos, True),
@@ -142,7 +148,7 @@ def corre_sujeto(a, red, sujeto, device):
     with a.output.open("a") as f:
         f.write(json.dumps({**fila, "trayectoria": [float(x) for x in r["nrmse"]],
                             "x_update": [float(x) for x in r["x_update"]]}) + "\n")
-    archivo = archivo_chi(a.weights, sujeto, alpha, mu, a.lam, a.iters)
+    archivo = archivo_chi(a.weights, sujeto, alpha, mu, a.lam, a.iters, a.clipping)
     archivo.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(archivo, chi=r["chi"].astype(np.float32), alpha=alpha, mu=mu, lam=a.lam, seconds=segundos)
     print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m), alpha, mu, a.lam, segundos), flush=True)
@@ -157,6 +163,8 @@ if __name__ == "__main__":
     p.add_argument("--lam", type=float, default=LAM, help="multiplica R")
     p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER)
     p.add_argument("--tope", type=int, default=TOPE, help="pasos de nmAPG por vuelta")
+    p.add_argument("--clipping", action=argparse.BooleanOptionalAction, default=True,
+                   help="la red ve la entrada entre -1 y 1 y el exceso pasa sin tocar; --no-clipping lo apaga")
     p.add_argument("--output", type=Path, default=SALIDA)
     a = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"

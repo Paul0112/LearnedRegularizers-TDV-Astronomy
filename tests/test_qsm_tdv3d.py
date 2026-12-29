@@ -29,10 +29,25 @@ def test_denoiser_keeps_every_voxel_in_place():
     solve, sizes = q3.reconstruct_nmAPG, []
     q3.reconstruct_nmAPG = lambda y, *a, **k: sizes.append(tuple(y.shape)) or identity(y)
     try:
-        assert torch.equal(q3.denoiser_3d(None, 2, 1e-2, [], margen=3)(v), v)
+        assert torch.allclose(q3.denoiser_3d(None, 2, 1e-2, [], margen=3)(v), v)
     finally:
         q3.reconstruct_nmAPG = solve
     assert sizes == [(1, 1, 10, 11, 12)]
+
+
+def test_clipping_hides_from_the_network_what_it_never_saw():
+    # with clipping the network sees v within [-1, 1] and the excess comes back untouched; without it, all of v
+    v = torch.zeros(12, 12, 12)
+    v[4:8, 4:8, 4:8], v[5, 5, 5], v[6, 6, 6] = 0.3, -6.0, 2.5
+    solve, seen = q3.reconstruct_nmAPG, []
+    half = lambda y, *a, **k: seen.append(y.clone()) or (y / 2, identity(y)[1])
+    q3.reconstruct_nmAPG = half
+    try:
+        on, off = q3.denoiser_3d(None, 1, 1e-2, [])(v), q3.denoiser_3d(None, 1, 1e-2, [], clipping=False)(v)
+    finally:
+        q3.reconstruct_nmAPG = solve
+    assert seen[0].min() == -1 and seen[0].max() == 1 and seen[1].min() == -6
+    assert torch.allclose(on, v.clamp(-1, 1) / 2 + (v - v.clamp(-1, 1))) and torch.equal(off, v / 2)
 
 
 def test_network_as_trained():

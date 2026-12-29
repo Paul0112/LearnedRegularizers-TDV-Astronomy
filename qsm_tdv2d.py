@@ -57,15 +57,18 @@ BLIND = 700 ** 0.5 / 255  # training noise of the blind networks: the root mean 
 NETWORKS = {
     # 27.21 / 0.832 and 32.46 / 0.845
     "TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt": (3.46, BLIND),
-    # lam 0.125: 29.12 / 0.820 and 36.97 / 0.795 (it gets worse after iteration 39)
-    "TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_seed0_r2_ep25.pt": (1.73, BLIND),
+    # lam 0.125 and clipping: 29.29 / 0.816 and 33.23 / 0.828
+    "TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_seed0_r2_ep25.pt": (5.64, BLIND),
 }
 # The authors' network: `mu_from_phase` does not work there (Sim2 33.53 / 0.824), so its mu is written per subject, over
 # the mean of W^2. 26.82 / 0.828 and 31.22 / 0.867, chosen looking at the reference.
 AUTHORS = "TDV_bilevel_JFB_for_Denoising.pt"
 AUTHORS_ALPHA, AUTHORS_MU = 3.46, {"cosmos": 0.008, "sim2": 0.016}
 # Any other network: the values of ours, and a notice on the screen.
-OTHER_2D, OTHER_3D = (3.46, BLIND), (1.73, BLIND)
+OTHER_2D, OTHER_3D = (3.46, BLIND), (5.64, BLIND)
+# In 3D the formula of mu keeps the alpha it was measured with: with 5.64 it would give 11 times this mu, and in Sim2 4 times
+# already diverges. The alpha of the ADMM is higher so that the clipping (qsm_tdv3d.py) acts from 0.18 ppm.
+MU_ALPHA_3D = 1.73
 FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
 # ADMM iterations, always all of them. Non-linear, from 100 to 120 the NRMSE only falls 0.02 in COSMOS and up to 0.14 in
 # Sim2. No stop when the NRMSE rises: in linear Sim2 it rises at the start and then falls to the end.
@@ -157,15 +160,16 @@ def mu_from_phase(datos, nonlinear, alpha, sigma):
     return (alpha / sigma) ** 2 * phase_error(datos) / scale
 
 
-def network_defaults(weights, subject, datos, nonlinear, other):
-    """(alpha, mu) with nothing but the network and the subject; `other` is the (alpha, noise) of a network without its own."""
+def network_defaults(weights, subject, datos, nonlinear, other, mu_alpha=None):
+    """(alpha, mu) with nothing but the network and the subject; `other` is the (alpha, noise) of a network without its own
+    and `mu_alpha`, the alpha of the formula of mu when it is not the one of the ADMM (3D)."""
     name = Path(weights).name
     if name == AUTHORS:
         return AUTHORS_ALPHA, mu_rule(datos, nonlinear) / MU_TILDE * AUTHORS_MU[subject]
     if name not in NETWORKS:
         print(f"NOTICE: {name} has no alpha of its own yet; using that of another network, {other[0]:g} (provisional)", flush=True)
     alpha, sigma = NETWORKS.get(name, other)
-    return alpha, mu_from_phase(datos, nonlinear, alpha, sigma)
+    return alpha, mu_from_phase(datos, nonlinear, mu_alpha or alpha, sigma)
 
 
 def pick_alpha_mu(a, subject, datos, nonlinear):
