@@ -167,12 +167,6 @@ doc/public/
 doc/*.json
 wandb/
 
-# QSM reconstructions (large .npz, local) and run logs
-reconstrucciones_qsm/
-resultados_qsm/
-admm_3d_chi/
-admm_3d.jsonl
-log_training_*.log
-entrenamiento_final/salida_*.log
+# everything a run writes but the weights: metrics (.jsonl), reconstructions (.npz) and logs
+resultados/
 *.err
-entrenamiento_3d/*.log

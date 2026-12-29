@@ -58,7 +58,7 @@ only_first = inp.only_first
 save_results = inp.save_results  # If True, save the first 10 image reconstructions
 
 if save_results:
-    save_path = f"savings/{problem}/{regularizer_name}/{evaluation_mode}"
+    save_path = f"resultados/denoising/{evaluation_mode}"
     space = evaluation_mode
     logging_path = save_path + "/logging"
     os.makedirs(save_path, exist_ok=True)

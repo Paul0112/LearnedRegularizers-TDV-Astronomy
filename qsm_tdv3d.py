@@ -1,13 +1,14 @@
-"""ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro + 16 vóxeles).
-Igual a qsm_tdv2d.py salvo eso: el mismo ADMM rápido (tope 2, un intento por búsqueda, bf16, μ₂ por mu2_rule), μ por mu_rule. α fijo.
+"""ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro
++ 16 vóxeles). Igual a qsm_tdv2d.py salvo eso: el mismo ADMM rápido (tope 2, un intento por búsqueda, bf16,
+μ₂ por mu2_rule), μ por mu_rule. α fijo.
 COSMOS, época 25: 29.26 % / 0.819 en 228 s, contra 29.30 % / 0.820 en 2 039 s de antes.
 
-    CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --pesos X.pt --sujeto cosmos --alpha 2.45 --lam 0.125
+    CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --pesos X.pt --sujeto cosmos \
+        --alpha 2.45 --lam 0.125
 """
 import argparse
 import json
 import math
-import os
 import time
 from pathlib import Path
 
@@ -15,13 +16,16 @@ import numpy as np
 import torch
 
 import qsm_tdv2d
+from ddr import qsm3d
 from deepinv.optim import L2
 from deepinv.physics import Denoising
 from evaluation.nmAPG import reconstruct_nmAPG
 from priors import TDV, ParameterLearningWrapper
 
-qsm3d = qsm_tdv2d.qsm3d
 MARGEN = 16
+# Lo que escribe una corrida, junto a lo del 2D: una línea JSON por reconstrucción y la χ en .npz
+SALIDA = qsm_tdv2d.RESULTS / "qsm_3d.jsonl"
+CHI = qsm_tdv2d.RESULTS / "chi_3d"
 
 
 def carga_red(pesos, device):
@@ -75,8 +79,9 @@ if __name__ == "__main__":
     p.add_argument("--mu_tilde", type=float, default=0.008)
     p.add_argument("--lam", type=float, default=1.0, help="multiplica R; lo que cuenta es lam·mu_tilde")
     p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER["nonlinear"])
-    p.add_argument("--tope", type=int, default=qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"], help="pasos de nmAPG por vuelta; con lam 0.125 basta 1 (COSMOS: 29.15 / 0.820 en 123 s)")
-    p.add_argument("--salida", type=Path, default=Path("admm_3d.jsonl"))
+    p.add_argument("--tope", type=int, default=qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"],
+                   help="pasos de nmAPG por vuelta; con lam 0.125 basta 1 (COSMOS: 29.15 / 0.820 en 123 s)")
+    p.add_argument("--salida", type=Path, default=SALIDA)
     a = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.backends.cudnn.benchmark = True
@@ -95,15 +100,18 @@ if __name__ == "__main__":
     datos, mu, r = corre(den, a.sujeto, a.alpha, a.mu_tilde, a.iters, device, al_iterar)
     m = qsm3d.metricas_chi(r["chi"], datos)
     fila = dict(vars(a), salida=str(a.salida), mu=mu, final=r["nrmse_final"], minimo=r["nrmse_min"], it_min=r["it_min"],
-                xsim=float(m["xsim"]), hfen=float(m["hfen_pct"]), x_update_mediana20=float(np.median(r["x_update"][-20:])),
+                xsim=float(m["xsim"]), hfen=float(m["hfen_pct"]),
+                x_update_mediana20=float(np.median(r["x_update"][-20:])),
                 nmapg_media=float(np.mean([c["iters"] for c in log])), seg=time.time() - t0,
                 seg_por_it=(marca[a.iters - 1] - marca[1]) / max(a.iters - 2, 1),
                 gib=torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else None)
     print(json.dumps(fila), flush=True)
+    a.salida.parent.mkdir(parents=True, exist_ok=True)
     with a.salida.open("a") as f:
         f.write(json.dumps({**fila, "trayectoria": [float(x) for x in r["nrmse"]],
                             "x_update": [float(x) for x in r["x_update"]]}) + "\n")
     if a.iters >= 100:
-        os.makedirs("admm_3d_chi", exist_ok=True)
-        np.savez_compressed(f"admm_3d_chi/{Path(a.pesos).stem}_{a.sujeto}_a{a.alpha:g}_mut{a.mu_tilde:g}{'' if a.lam == 1 else f'_lam{a.lam:g}'}_it{a.iters}.npz",
+        CHI.mkdir(parents=True, exist_ok=True)
+        lam = "" if a.lam == 1 else f"_lam{a.lam:g}"
+        np.savez_compressed(CHI / f"{Path(a.pesos).stem}_{a.sujeto}_a{a.alpha:g}_mut{a.mu_tilde:g}{lam}_it{a.iters}.npz",
                             chi=r["chi"].astype(np.float32))

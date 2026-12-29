@@ -132,8 +132,9 @@ regularizer = ParameterLearningWrapper(reg, device=device, scale_init=TRAINING_P
 lmbd = 1.0
 
 logger = logging.getLogger(__name__)
+os.makedirs("resultados/logs", exist_ok=True)  # every output but the weights goes under resultados/
 logging.basicConfig(
-    filename="log_training_"
+    filename="resultados/logs/log_training_"
     + problem
     + "_"
     + regularizer_name

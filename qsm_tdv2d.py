@@ -39,6 +39,11 @@ from priors.tdv.model import k1_norm_for
 
 # only the data: datasets/qsm_cosmos and datasets/qsm_sim2_me
 TRAINING_TDV = Path(os.environ.get("TRAINING_TDV", Path.home() / "Documents/Training-TDV"))
+# Everything a run writes goes under RESULTS (git ignores it): one JSON line per reconstruction in OUTPUT
+# and the reported chi as .npz in CHI_DIR. qsm_tdv3d.py writes next to them.
+RESULTS = Path("resultados")
+OUTPUT = RESULTS / "qsm_2d.jsonl"
+CHI_DIR = RESULTS / "chi_2d"
 
 # One mu for every subject and data model: mu = MU_TILDE * mean of the W^2 the ADMM uses over its
 # mask. For Sim2 linear the best mu measured against the ground truth is 0.0232 (mu~ ~ 0.022), from
@@ -302,8 +307,8 @@ def main():
     p.add_argument("--search_start", type=float, default=DEFAULT_TARGET,
                    help="start target of the pattern search (default mode)")
     p.add_argument("--mu", type=float, default=None, help="override the mu rule")
-    p.add_argument("--output", type=Path, default=Path("resultados_qsm/qsm.jsonl"))
-    p.add_argument("--save_chi", type=Path, default=Path("reconstrucciones_qsm"),
+    p.add_argument("--output", type=Path, default=OUTPUT)
+    p.add_argument("--save_chi", type=Path, default=CHI_DIR,
                    help="directory for the reported chi (.npz, <label split at |>/<subject>_...)")
     a = p.parse_args()
     a.label = a.label or Path(a.weights).stem

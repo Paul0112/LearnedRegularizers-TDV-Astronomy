@@ -7,12 +7,13 @@
 #   systemd-run --user --unit tdv3d-pretrain -p WorkingDirectory=$PWD entrenamiento_3d/lanza_pretrain.sh 0
 set -uo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p resultados/logs
 GPU=${1:-0}
 shift || true
 CPUS=$([ "$GPU" = 0 ] && echo 0-15 || echo 16-31)
 while [ -n "$(nvidia-smi -i "$GPU" --query-compute-apps=pid --format=csv,noheader)" ]; do sleep 120; done
 export PYTHONUNBUFFERED=1 CUDA_VISIBLE_DEVICES=$GPU PYTHONPATH=$PWD
 taskset -c "$CPUS" .venv/bin/python training_bilevel.py --problem Denoising3D "$@" \
-    < /dev/null > entrenamiento_3d/salida_pretrain.log 2>&1
+    < /dev/null > resultados/logs/salida_3d_pretrain.log 2>&1
 rc=$?
-echo "$(date -Is) pretrain + fitting 3d ended (exit $rc)" >> entrenamiento_3d/lanza.log
+echo "$(date -Is) pretrain + fitting 3d ended (exit $rc)" >> resultados/logs/lanza_3d.log

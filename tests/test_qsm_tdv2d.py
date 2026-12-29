@@ -121,6 +121,13 @@ def test_max_ls_caps_the_energies():
     assert energies() == 2 + 2 * 150
 
 
+def test_outputs_under_one_folder():
+    # everything a run writes goes under RESULTS, 2D and 3D alike, and git ignores that folder
+    import qsm_tdv3d as q3
+    assert q.OUTPUT.parent == q.CHI_DIR.parent == q3.SALIDA.parent == q3.CHI.parent == q.RESULTS
+    assert f"{q.RESULTS}/" in (ROOT / ".gitignore").read_text().splitlines()
+
+
 def test_rows_reused_only_with_the_same_nmapg_cap():
     # a row is reused only if it was made with the nmAPG cap now in force; rows without the field
     # (made before it was recorded) are not reused

@@ -9,11 +9,12 @@
 #   systemd-run --user --unit tdv-final-gpu0 -p WorkingDirectory=$PWD entrenamiento_final/lanza.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p resultados/logs
 export PYTHONUNBUFFERED=1 CUDA_VISIBLE_DEVICES=0
 .venv/bin/python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)" || { echo "no GPU"; exit 1; }
 corre() {  # name, flags
     local n=$1; shift
-    taskset -c 0-15 .venv/bin/python training_bilevel.py "$@" < /dev/null > "entrenamiento_final/salida_$n.log" 2>&1
+    taskset -c 0-15 .venv/bin/python training_bilevel.py "$@" < /dev/null > "resultados/logs/salida_2d_$n.log" 2>&1
     local rc=$?
     echo "$(date -Is) $n ended (exit $rc)"
 }
