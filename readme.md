@@ -28,17 +28,21 @@ Las métricas son NRMSE (%, menor es mejor) y XSIM (de 0 a 1, mayor es mejor), s
 
 ## Resultados
 
-COSMOS y Sim2 son sujetos simulados con referencia. Término de datos no lineal, NRMSE % / XSIM. Es un sujeto y una
-semilla, y los parámetros de cada método se eligieron mirando la referencia: son cotas optimistas.
+COSMOS y Sim2 son sujetos simulados con referencia. NRMSE % / XSIM, un sujeto y una semilla por celda.
 
-| | COSMOS | Sim2 |
-|---|---|---|
-| TV de FANSI (medido en Training-TDV) | 28.85 / 0.813 | 30.95 / 0.843 |
-| TDV 2D de los autores | 26.82 / 0.828 | 31.22 / 0.867 |
-| TDV 2D nuestra (`…blind10-40_seed0_r2.pt`), con el ADMM anterior | 28.12 / 0.813 | 33.08 / 0.844 |
-| TDV 3D, época 25 | 29.26 / 0.819 | sin medir |
+Común a las tres redes: término de datos no lineal y el ADMM del código (2 pasos de nmAPG por vuelta, 120 vueltas,
+μ₂ = 1.5 × mediana de W²: 0.10 en COSMOS y 0.23 en Sim2). α, μ̃ y λ se eligieron mirando la referencia: son cotas optimistas.
 
-- La red 2D de los autores supera a TV en COSMOS; en Sim2 gana en XSIM y pierde 0.3 puntos de NRMSE.
+| Red | α | μ̃ | λ | COSMOS | Sim2 |
+|---|---|---|---|---|---|
+| 2D de los autores (ruido fijo) | 3.46 en COSMOS, 3.39 en Sim2 (target 0.0424) | 0.008 en COSMOS, 0.016 en Sim2 | 1 | 26.82 / 0.828 | 31.22 / 0.867 |
+| 2D nuestra (ciega σ 10–40, `…seed0_r2.pt`) | 4.89 en COSMOS, 2.39 en Sim2 (el mejor target de cada sujeto) | 0.008 | 1 | 27.26 / 0.835 | 32.92 / 0.846 |
+| 3D (ciega σ 10–40, época 25) | 2.45 | 0.008 | 0.125 | 29.26 / 0.819 | sin medir |
+
+TV de FANSI (isótropo, no lineal, 300 iteraciones, con sus parámetros en la mejor celda de una rejilla contra la referencia;
+medido en Training-TDV): 28.85 / 0.813 en COSMOS y 30.95 / 0.843 en Sim2.
+
+- Las dos redes 2D superan a TV en COSMOS. En Sim2, la de los autores gana en XSIM y pierde 0.3 puntos de NRMSE; la nuestra pierde 2 puntos.
 - La red 3D gana en XSIM y pierde 0.4 puntos de NRMSE en COSMOS; falta medirla en Sim2.
 - **Límite:** con datos in vivo todavía no funciona; el ADMM mejora y después empeora.
 
