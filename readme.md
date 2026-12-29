@@ -65,10 +65,10 @@ source .venv/bin/activate
 
 ## Datos
 
-BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás van en `dataset/` y no están en git
-(~142 GB); `TDV_DATASET` apunta a otra carpeta. Qué trae cada uno y cómo se rehace: [`dataset/README.md`](dataset/README.md).
+BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás van en `datasets/` y no están en git
+(~142 GB); `TDV_DATASET` apunta a otra carpeta. Qué trae cada uno y cómo se rehace: [`datasets/README.md`](datasets/README.md).
 
-| Carpeta de `dataset/` | Uso |
+| Carpeta de `datasets/` | Uso |
 |---|---|
 | `ldm100k3d/` | entrenamiento 3D: volúmenes T1 y máscaras de cerebro |
 | `qsm_cosmos/`, `qsm_sim2_me/` | sujetos simulados COSMOS y Sim2 del ADMM |
@@ -122,15 +122,16 @@ En COSMOS el target 0.0424 es α ≈ 3.46. Una reconstrucción de COSMOS tarda c
 
 ## Qué escribe una corrida
 
-Todo va a `resultados/`, que no está en git, salvo los pesos, que van a `weights/`.
+Las métricas y los logs van a `resultados/`; las χ, a `reconstrucciones/<sujeto>/<red>/`, con `cosmos/` y `sim2/` como sujetos.
+Ninguna de las dos está en git. Los pesos van a `weights/`.
 
 | Archivo | Qué tiene |
 |---|---|
-| `qsm_2d.jsonl` | una línea JSON por reconstrucción 2D: `nrmse_pct`, `xsim`, `target`, `alpha`, `mu`, `seconds` y la trayectoria. Una fila que ya existe no se recalcula |
-| `qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `lam`, `mu_tilde`, `seg` y la trayectoria |
-| `chi_2d/`, `chi_3d/` | las χ reconstruidas, en `.npz` |
-| `logs/` | los logs de entrenamiento |
-| `denoising/` | las imágenes de `variational_reconstruction.py --save_results True` |
+| `resultados/qsm_2d.jsonl` | una línea JSON por reconstrucción 2D: `nrmse_pct`, `xsim`, `target`, `alpha`, `mu`, `seconds` y la trayectoria. Una fila que ya existe no se recalcula |
+| `resultados/qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `lam`, `mu_tilde`, `seg` y la trayectoria |
+| `reconstrucciones/{cosmos,sim2}/<red>/*.npz` | las χ reconstruidas, en 2D y en 3D |
+| `resultados/logs/` | los logs de entrenamiento |
+| `resultados/denoising/` | las imágenes de `variational_reconstruction.py --save_results True` |
 
 ## Evaluar el denoiser en BSD68
 

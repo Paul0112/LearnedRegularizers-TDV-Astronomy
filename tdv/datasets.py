@@ -76,7 +76,7 @@ class BSDS500Dataset(Dataset):
 class BSD68(Dataset):
     def __init__(self, transform=None):
         self.transforms = transform
-        image_path = "dataset/BSD68"
+        image_path = "datasets/BSD68"
         file_list = os.listdir(image_path)
         self.file_list = [
             os.path.join(image_path, f) for f in file_list if f.endswith("jpg")

@@ -143,10 +143,16 @@ def test_max_ls_caps_the_energies():
 
 
 def test_outputs_under_one_folder():
-    # everything a run writes goes under RESULTS, 2D and 3D alike, and git ignores that folder
+    # metrics go under RESULTS and the reconstructions under CHI_DIR/<subject>/<network>, 2D and 3D alike;
+    # git ignores both folders
     import qsm_tdv3d as q3
-    assert q.OUTPUT.parent == q.CHI_DIR.parent == q3.SALIDA.parent == q3.CHI.parent == q.RESULTS
-    assert f"{q.RESULTS}/" in (ROOT / ".gitignore").read_text().splitlines()
+    assert q.OUTPUT.parent == q3.SALIDA.parent == q.RESULTS
+    assert q.CHI_DIR == Path("reconstrucciones")
+    assert q.chi_folder(q.CHI_DIR, "sim2", "red|a") == Path("reconstrucciones/sim2/red/a")
+    assert q3.archivo_chi("w/red.pt", "cosmos", 2.45, 0.008, 0.125, 100) == Path(
+        "reconstrucciones/cosmos/red/a2.45_mut0.008_lam0.125_it100.npz")
+    ignored = (ROOT / ".gitignore").read_text().splitlines()
+    assert f"{q.RESULTS}/" in ignored and f"{q.CHI_DIR}/" in ignored
 
 
 def test_rows_reused_only_with_the_same_nmapg_cap():

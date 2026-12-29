@@ -7,11 +7,11 @@ huecos, recorta con la misma caja que `cachea_uno` de `cache_ldm100k3d.py`, veri
 volumen cacheado y escribe `<salida>/mascaras/<split>/<sujeto>.npy` (bool), que es lo que lee
 `train3d.py`, que las exige (la red ve sólo cerebro). H es la carpeta de herramientas (abajo, cómo armarla):
 
-    CUDA_VISIBLE_DEVICES=1 $H/deepbet/bin/python -I dataset/mascaras_ldm100k3d.py deepbet --rawdata LDM_100k/rawdata \\
+    CUDA_VISIBLE_DEVICES=1 $H/deepbet/bin/python -I datasets/mascaras_ldm100k3d.py deepbet --rawdata LDM_100k/rawdata \\
         --lista lista_train_8000.txt
-    CUDA_VISIBLE_DEVICES=1 $H/hdbet/bin/python -I dataset/mascaras_ldm100k3d.py hdbet --rawdata LDM_100k/rawdata \\
+    CUDA_VISIBLE_DEVICES=1 $H/hdbet/bin/python -I datasets/mascaras_ldm100k3d.py hdbet --rawdata LDM_100k/rawdata \\
         --lista lista_train_8000.txt --herramientas $H
-    .venv/bin/python dataset/mascaras_ldm100k3d.py combina --rawdata LDM_100k/rawdata --lista lista_train_8000.txt \\
+    .venv/bin/python datasets/mascaras_ldm100k3d.py combina --rawdata LDM_100k/rawdata --lista lista_train_8000.txt \\
         --split train
 
 Por cerebro, 0.16 s deepbet y 0.51 s HD-BET en una 5070 Ti; en CPU (16 hilos), 0.48 y 21.8 s.
@@ -244,7 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     comunes = argparse.ArgumentParser(add_help=False)
     comunes.add_argument("--lista", required=True, help="ruta, o nombre relativo a --salida")
     comunes.add_argument("--rawdata", required=True, help="carpeta rawdata de LDM_100k")
-    comunes.add_argument("--salida", default="dataset/ldm100k3d")
+    comunes.add_argument("--salida", default="datasets/ldm100k3d")
     comunes.add_argument("--trabajo", default=None,
                          help="máscaras en el espacio del NIfTI; por defecto, "
                               "<salida>/mascaras-nifti")

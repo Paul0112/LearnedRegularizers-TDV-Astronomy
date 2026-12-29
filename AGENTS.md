@@ -19,7 +19,8 @@ minutos y sin ajustar parámetros por sujeto.
 - Si cambia un comportamiento, primero el test. Ningún test se afloja para que pase.
 - Correr todos los tests después de cada cambio, en CPU; cada uno debe salir 0:
   `for t in tests/test_*.py; do CUDA_VISIBLE_DEVICES="" .venv/bin/python $t || echo "FALLA $t"; done`
-- Una corrida escribe sólo en `resultados/`, y los pesos en `weights/`. Nada de `resultados/` entra a git.
+- Una corrida escribe sólo en `resultados/`, las χ en `reconstrucciones/<sujeto>/<red>/` y los pesos en `weights/`. Ni `resultados/` ni
+  `reconstrucciones/` entran a git.
 
 ## Trampas
 - Un checkpoint 3D no guarda el padding: cargarlo con `TDV(dim=3, pad_mode="symmetric")`. Con otro carga sin error y es otra red.

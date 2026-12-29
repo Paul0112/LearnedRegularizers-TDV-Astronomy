@@ -6,11 +6,11 @@ con las claves de `qsm3d.carga_cosmos` (`carga_shi2022`) y verificación (`verif
 
 Tres pasos (en orden) para preparar los datos, y `carga_shi2022` para leerlos con sólo numpy/scipy:
 
-    .venv/bin/python dataset/shi2022.py descarga [--solo-listar]
+    .venv/bin/python datasets/shi2022.py descarga [--solo-listar]
     CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 taskset -c 16-31 uv run --no-project \\
-        --with h5py --with nibabel --with numpy --with scipy python -I dataset/shi2022.py arma
+        --with h5py --with nibabel --with numpy --with scipy python -I datasets/shi2022.py arma
     CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 taskset -c 16-31 .venv/bin/python \\
-        dataset/shi2022.py verifica
+        datasets/shi2022.py verifica
 
 `arma` corre fuera del `.venv` si hay entrenamientos activos (`h5py` no está en `.venv`: regla 2).
 Ojo con las unidades y la orientación del crudo:
@@ -37,10 +37,10 @@ from scipy import ndimage
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
-from dataset.challenge2016 import ajuste_escala, campo_de  # noqa: E402
+from datasets.challenge2016 import ajuste_escala, campo_de  # noqa: E402
 from ddr import qsm3d  # noqa: E402
 
-DIRECTORIO = RAIZ / "dataset/shi2022"
+DIRECTORIO = RAIZ / "datasets/shi2022"
 SUJETOS = tuple(range(1, 9))
 
 # Ajuste φ ≈ a·(D∗χ) en mask1, medido el 2026-11-11 en los 8 sujetos: contra cosmos1,

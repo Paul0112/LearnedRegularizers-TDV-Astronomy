@@ -38,12 +38,12 @@ from tdv.nmAPG import reconstruct_nmAPG
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 # qsm_cosmos and qsm_sim2_me are read from here (TDV_DATASET: another data folder)
-DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parent / "dataset"))
-# Everything a run writes goes under RESULTS (git ignores it): one JSON line per reconstruction in OUTPUT
-# and the reported chi as .npz in CHI_DIR. qsm_tdv3d.py writes next to them.
+DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parent / "datasets"))
+# git ignores both folders: RESULTS has one JSON line per reconstruction (OUTPUT) and CHI_DIR the reported chi,
+# as <subject>/<network>/*.npz. qsm_tdv3d.py writes next to them.
 RESULTS = Path("resultados")
 OUTPUT = RESULTS / "qsm_2d.jsonl"
-CHI_DIR = RESULTS / "chi_2d"
+CHI_DIR = Path("reconstrucciones")
 
 # One mu for every subject and data model: mu = MU_TILDE * mean of the W^2 the ADMM uses over its
 # mask. For Sim2 linear the best mu measured against the ground truth is 0.0232 (mu~ ~ 0.022), from
@@ -72,6 +72,10 @@ DEFAULT_WEIGHTS = "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising_blind
 # Start of the target search: 0.03 * sqrt(2), Training-TDV's default target (the std of the
 # denoiser's input in the mask)
 DEFAULT_TARGET = 0.03 * 2 ** 0.5
+
+
+def chi_folder(root, subject, label):
+    return root.joinpath(subject, *label.split("|"))
 
 
 def load_subject(name):
@@ -207,10 +211,10 @@ def run_subject(a, regularizer, subject, device):
             row = json.loads(line)
             if row["label"] == a.label and row["subject"] == subject and row["data_model"] == a.data_model:
                 done.setdefault((f"{row['target']:.6g}", f"{row['mu']:.6g}"), []).append(row)
-    chi_dir = None if a.save_chi is None else a.save_chi.joinpath(*a.label.split("|"))
+    chi_dir = None if a.save_chi is None else chi_folder(a.save_chi, subject, a.label)
 
     def chi_file(target):
-        return chi_dir / f"{subject}_{a.data_model}_t{target:.6g}.npz"
+        return chi_dir / f"{a.data_model}_t{target:.6g}.npz"
 
     def known(target):
         for row in done.get(key(target), []):
@@ -331,7 +335,7 @@ def main():
     p.add_argument("--mu", type=float, default=None, help="override the mu rule")
     p.add_argument("--output", type=Path, default=OUTPUT)
     p.add_argument("--save_chi", type=Path, default=CHI_DIR,
-                   help="directory for the reported chi (.npz, <label split at |>/<subject>_...)")
+                   help="directory for the reported chi (<subject>/<label split at |>/*.npz)")
     a = p.parse_args()
     a.label = a.label or Path(a.weights).stem
 

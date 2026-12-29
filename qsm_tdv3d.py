@@ -24,9 +24,14 @@ from tdv.nmAPG import reconstruct_nmAPG
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 MARGEN = 16
-# Lo que escribe una corrida, junto a lo del 2D: una línea JSON por reconstrucción y la χ en .npz
+# Una línea JSON por reconstrucción, junto a las del 2D; la χ va a qsm_tdv2d.CHI_DIR
 SALIDA = qsm_tdv2d.RESULTS / "qsm_3d.jsonl"
-CHI = qsm_tdv2d.RESULTS / "chi_3d"
+
+
+def archivo_chi(pesos, sujeto, alpha, mu_tilde, lam, iters):
+    lam = "" if lam == 1 else f"_lam{lam:g}"
+    return (qsm_tdv2d.chi_folder(qsm_tdv2d.CHI_DIR, sujeto, Path(pesos).stem)
+            / f"a{alpha:g}_mut{mu_tilde:g}{lam}_it{iters}.npz")
 
 
 def carga_red(pesos, device):
@@ -112,7 +117,6 @@ if __name__ == "__main__":
         f.write(json.dumps({**fila, "trayectoria": [float(x) for x in r["nrmse"]],
                             "x_update": [float(x) for x in r["x_update"]]}) + "\n")
     if a.iters >= 100:
-        CHI.mkdir(parents=True, exist_ok=True)
-        lam = "" if a.lam == 1 else f"_lam{a.lam:g}"
-        np.savez_compressed(CHI / f"{Path(a.pesos).stem}_{a.sujeto}_a{a.alpha:g}_mut{a.mu_tilde:g}{lam}_it{a.iters}.npz",
-                            chi=r["chi"].astype(np.float32))
+        archivo = archivo_chi(a.pesos, a.sujeto, a.alpha, a.mu_tilde, a.lam, a.iters)
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(archivo, chi=r["chi"].astype(np.float32))

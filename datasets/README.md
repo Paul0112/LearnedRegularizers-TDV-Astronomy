@@ -25,8 +25,8 @@ Los dos lectores devuelven las claves de `qsm3d.carga_cosmos` (fase en ppm, dipo
 `chi_sti` (χ33), `voxel_mm` y `b0_t`. Desde la raíz del repo:
 
 ```python
-from dataset.challenge2016 import carga_challenge2016
-from dataset.shi2022 import carga_shi2022
+from datasets.challenge2016 import carga_challenge2016
+from datasets.shi2022 import carga_shi2022
 d = carga_challenge2016()
 d = carga_shi2022(sujeto=1)   # 1 a 8; margen=16 recorta a la caja del cerebro
 ```

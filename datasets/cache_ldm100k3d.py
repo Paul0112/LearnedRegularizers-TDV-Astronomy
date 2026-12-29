@@ -5,11 +5,11 @@ Tres pasos, en orden. `escanea` describe los 100 000 con una miniatura y escalar
 entrenamiento de máxima variedad; `cachea` normaliza y recorta los sujetos de una lista y los
 escribe en el layout `<salida>/images/<split>/*.npy` que leen `ddr.data3d` y `train3d.py`.
 
-    python dataset/cache_ldm100k3d.py escanea --rawdata LDM_100k/rawdata --salida dataset/ldm100k3d/escaneo
-    python dataset/cache_ldm100k3d.py selecciona --escaneo dataset/ldm100k3d/escaneo \\
+    python datasets/cache_ldm100k3d.py escanea --rawdata LDM_100k/rawdata --salida datasets/ldm100k3d/escaneo
+    python datasets/cache_ldm100k3d.py selecciona --escaneo datasets/ldm100k3d/escaneo \\
         --n 2000 8000 --n-eval 12
-    python dataset/cache_ldm100k3d.py cachea --rawdata LDM_100k/rawdata --lista lista_eval.txt --split val
-    python dataset/cache_ldm100k3d.py cachea --rawdata LDM_100k/rawdata --lista lista_train_8000.txt --split train
+    python datasets/cache_ldm100k3d.py cachea --rawdata LDM_100k/rawdata --lista lista_eval.txt --split val
+    python datasets/cache_ldm100k3d.py cachea --rawdata LDM_100k/rawdata --lista lista_train_8000.txt --split train
 
 Los `.npy` salen en float16 `[D, H, W]` y en [0, 1], con `normaliza` (percentil 99.5 de los
 vóxeles positivos a 1.0). Ojo: el volumen conserva el cráneo, que LDM_100k no saca; esto es T1, no
@@ -319,7 +319,7 @@ def main(argv: list[str] | None = None) -> None:
 
     e = sub.add_parser("escanea", help="miniaturas 8^3 y escalares de control de cada sujeto")
     e.add_argument("--rawdata", required=True, help="carpeta rawdata de LDM_100k")
-    e.add_argument("--salida", default="dataset/ldm100k3d/escaneo")
+    e.add_argument("--salida", default="datasets/ldm100k3d/escaneo")
     e.add_argument("--n", type=int, default=N_SUJETOS, help="primeros N sujetos, para cronometrar")
     e.add_argument("--forma", type=int, nargs=3, default=FORMA,
                    help="forma común de los volúmenes; otra, sólo para tests sintéticos")
@@ -327,9 +327,9 @@ def main(argv: list[str] | None = None) -> None:
     e.set_defaults(fn=escanea)
 
     s = sub.add_parser("selecciona", help="evaluación por k-means y listas de entrenamiento")
-    s.add_argument("--escaneo", default="dataset/ldm100k3d/escaneo",
+    s.add_argument("--escaneo", default="datasets/ldm100k3d/escaneo",
                    help="donde están miniaturas.npy y escalares.npz")
-    s.add_argument("--salida", default="dataset/ldm100k3d")
+    s.add_argument("--salida", default="datasets/ldm100k3d")
     s.add_argument("--n", type=int, nargs="+", default=list(N_TRAIN))
     s.add_argument("--n-eval", type=int, default=N_EVAL)
     s.add_argument("--componentes", type=int, default=COMPONENTES)
@@ -341,7 +341,7 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--lista", required=True, help="ruta, o nombre relativo a --salida")
     c.add_argument("--split", required=True)
     c.add_argument("--rawdata", required=True, help="carpeta rawdata de LDM_100k")
-    c.add_argument("--salida", default="dataset/ldm100k3d")
+    c.add_argument("--salida", default="datasets/ldm100k3d")
     c.add_argument("--procesos", type=int, default=12)
     c.set_defaults(fn=cachea)
 
@@ -387,7 +387,7 @@ if __name__ == "__main__":
 # sorteada.
 # Con los 100 000 sujetos legibles, a z = 6 quedaban 31 fuera (14 por escalares, 22 por PCA); a
 # Z_CALIDAD = 10, ninguno. Costo: el escaneo, 25.5 min con 8 procesos; la selección, 9 min con BLAS
-# en 32 hilos. Con los defaults, la cobertura de las listas está en `dataset/ldm100k3d/README.md`.
+# en 32 hilos. Con los defaults, la cobertura de las listas está en `datasets/ldm100k3d/README.md`.
 # Repetida el 2026-10-08 con BLAS en 16 y en 32 hilos, la lista de evaluación y la de 2 000 salen
 # idénticas; la de 8 000 tiene los mismos sujetos, pero con dos pares de vecinos del voraz en otro
 # orden (X difiere en ≤ 2.9e-6 y el voraz desempata distinto). El orden importa, porque el dataset

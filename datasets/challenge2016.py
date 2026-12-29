@@ -9,11 +9,11 @@ orientación transversal, ya en ppm: «normalized by gyro*TE*B0», script_qsmcha
 `chi_sti` (el tensor: `chi_33` es la componente que ve el campo con B0 en z), `ext_masks` y
 `spatial_res`.
 
-    CUDA_VISIBLE_DEVICES="" taskset -c 16-31 .venv/bin/python dataset/challenge2016.py
+    CUDA_VISIBLE_DEVICES="" taskset -c 16-31 .venv/bin/python datasets/challenge2016.py
 
 Ojo con la magnitud: viene enmascarada (cero exacto fuera de `msk`), así que no hay fondo del que
 sacar σ_n: `sigma_n` es None. Es la misma `magn` (sin ruido) de la que sale el COSMOS simulado de
-`dataset/qsm_cosmos`, cuyo `magn_use` es |magn·e^{iφ} + ruido| sin enmascarar
+`datasets/qsm_cosmos`, cuyo `magn_use` es |magn·e^{iφ} + ruido| sin enmascarar
 (script_cosmos_phantom.m:43-46).
 """
 from __future__ import annotations
@@ -28,14 +28,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 from ddr import qsm3d  # noqa: E402
 
-DIRECTORIO = RAIZ / "dataset/qsm_challenge2016"
+DIRECTORIO = RAIZ / "datasets/qsm_challenge2016"
 
 # script_cosmos_phantom.m:27-28, los parámetros del escaneo de esta misma `magn`/`chi_cosmos`
 # (Langkammer 2018: 3 T Siemens, que nominal 3 T da 2.8936 T reales).
 TE_S = 25e-3
 B0_T = 2.8936
 
-# Ajuste φ ≈ a·(D∗χ) en `msk`, medido el 2026-11-11 (`python dataset/challenge2016.py`): contra
+# Ajuste φ ≈ a·(D∗χ) en `msk`, medido el 2026-11-11 (`python datasets/challenge2016.py`): contra
 # χ_COSMOS, a = 1.080, correlación 0.828, residuo 56.07 % del campo (con un término constante,
 # igual: la media de φ en msk es −2.5e-5 ppm); contra χ33, a = 1.070, 0.737 y 67.55 %. Los umbrales
 # dejan margen alrededor de lo medido con COSMOS y separan ppm (a ≈ 1) de rad (a ≈ 19.35).
@@ -140,7 +140,7 @@ def main() -> None:
     print(f"NRMSE chi_33 contra chi_cosmos en msk: "
           f"{qsm3d.nrmse_pct(d['chi_sti'], d['chi'], M):.2f} %")
 
-    cosmos = RAIZ / "dataset/qsm_cosmos"
+    cosmos = RAIZ / "datasets/qsm_cosmos"
     if (cosmos / "params.mat").is_file():
         params = scipy.io.loadmat(cosmos / "params.mat")
         print(f"kernel de params.mat: max|dif| = "
