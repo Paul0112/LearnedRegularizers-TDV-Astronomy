@@ -12,7 +12,7 @@ lanzadores/   los .sh que lanzan los entrenamientos en el servidor
 tdv/noise.py  el ruido de entrenamiento, por zonas y correlacionado
 tests/        un archivo por tema; cada uno se corre solo, en CPU
 weights/      los pesos que están en git
-datasets/     BSD68, los scripts que preparan los demás datos y, fuera de git, esos datos
+datasets/     los scripts que bajan o preparan los datos y, fuera de git, esos datos
 resultados/   métricas y logs de las corridas; no está en git
 reconstrucciones/  las χ del ADMM, en cosmos/ y sim2/, una carpeta por red; no está en git
 ```

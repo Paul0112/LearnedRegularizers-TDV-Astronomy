@@ -5,8 +5,12 @@ from torchvision.transforms.v2 import ToImage, Compose, Grayscale, ToDtype
 import zipfile
 import os
 import os.path
+from pathlib import Path
 from PIL import Image
 import numpy as np
+
+# TDV_DATASET: the data folder, if it is not the repo's datasets/
+DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parents[1] / "datasets"))
 
 
 class BSDS500Dataset(Dataset):
@@ -76,7 +80,9 @@ class BSDS500Dataset(Dataset):
 class BSD68(Dataset):
     def __init__(self, transform=None):
         self.transforms = transform
-        image_path = "datasets/BSD68"
+        image_path = DATASET / "BSD68"
+        if not image_path.exists():
+            raise FileNotFoundError(f"{image_path} is missing: python datasets/bsd68.py downloads it")
         file_list = os.listdir(image_path)
         self.file_list = [
             os.path.join(image_path, f) for f in file_list if f.endswith("jpg")

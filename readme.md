@@ -90,13 +90,14 @@ source .venv/bin/activate
 
 ## Datos
 
-BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás van en `datasets/` y no están en git
+BSDS500 (entrenamiento 2D) se descarga solo. Los demás van en `datasets/` y no están en git
 (~142 GB); `TDV_DATASET` apunta a otra carpeta. Qué trae cada uno y cómo se rehace: [`datasets/README.md`](datasets/README.md).
 
 | Carpeta de `datasets/` | Uso |
 |---|---|
 | `ldm100k3d/` | entrenamiento 3D: volúmenes T1 y máscaras de cerebro |
 | `qsm_cosmos/`, `qsm_sim2_me/` | sujetos simulados COSMOS y Sim2 del ADMM |
+| `BSD68/` | 68 fotos para evaluar la red 2D como denoiser: `python datasets/bsd68.py` las baja |
 | `shi2022/` | susceptibilidad in vivo: 8 sujetos; se cargan desde Python, `qsm_tdv2d.py` y `qsm_tdv3d.py` no los usan todavía |
 
 ## Entrenar
@@ -173,6 +174,7 @@ Ninguna de las dos está en git. Los pesos van a `weights/`.
 ## Evaluar el denoiser en BSD68
 
 ```
+python datasets/bsd68.py   # sólo la primera vez: baja las 68 imágenes (5 MB)
 python variational_reconstruction.py --evaluation_mode JFB
 python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt
 ```

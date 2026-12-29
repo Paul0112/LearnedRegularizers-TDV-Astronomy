@@ -172,7 +172,8 @@ resultados/
 reconstrucciones/
 *.err
 
-# datos de datasets/ (~142 GB): sólo BSD68, el README y los scripts están en git
+# datos de datasets/ (~142 GB): sólo el README y los scripts están en git
+datasets/BSD68/
 datasets/ldm100k3d/
 datasets/shi2022/
 datasets/qsm_challenge2016/

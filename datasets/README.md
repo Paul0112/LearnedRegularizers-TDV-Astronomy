@@ -1,12 +1,13 @@
 # Datos
 
-Sólo BSD68, este archivo y los scripts están en git. Copiados de
+Sólo este archivo y los scripts están en git. Copiados de
 [Training-TDV](https://github.com/CIB-UC-QSM/Training-TDV) (`datasets/`, commit `ecbc48a`) el 29-12-2026.
 
 | Carpeta | Qué es | Tamaño | Cómo se rehace |
 |---|---|---|---|
 | `ldm100k3d/` | 8 938 volúmenes T1 sintéticos de entrenamiento y 12 de evaluación, con sus máscaras de cerebro. **No es susceptibilidad** | 134 GB | `cache_ldm100k3d.py` y `mascaras_ldm100k3d.py`, desde LDM_100k (`--rawdata`, obligatorio) |
 | `shi2022/` | in vivo: 8 sujetos multiorientación (Shi et al., *NeuroImage* 261:119522, 2022) | 7.1 GB | `shi2022.py descarga`, `arma`, `verifica` |
+| `BSD68/` | 68 fotos de BSDS500 (`val`) para evaluar la red 2D como denoiser | 5 MB | `bsd68.py` |
 | `qsm_cosmos/` | el sujeto del challenge 2016, con fase **simulada** desde su χ COSMOS | 46 MB | ver el README de Training-TDV |
 | `qsm_sim2_me/` | Sim2 del QSM Challenge 2.0, **simulado**, con ajuste multieco | 344 MB | `datasets/arma_sim2_me.py` de Training-TDV |
 
