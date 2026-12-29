@@ -1,8 +1,8 @@
 """
-Bilevel training of the TDV regularizer for denoising, with the final QSM recipe (RECIPE below):
-our Tweedie pretraining, the alpha/scale fitting and the staged bilevel phase. With no arguments it
-trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D network, ciego_b). --noise fixed: the authors' fixed noise
-(sigma 25.5/255).
+Bilevel training of the TDV regularizer for denoising, with the training plan for QSM (TRAINING_PLAN
+below): our Tweedie pretraining, the alpha/scale fitting and the staged bilevel phase. With no arguments
+it trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D network, ciego_b).
+--noise fixed: the authors' fixed noise (sigma 25.5/255).
 """
 
 import subprocess
@@ -26,7 +26,6 @@ import logging
 import datetime
 import numpy as np
 import os
-from hyperparameters import get_bilevel_hyperparameters
 from training_methods.utils import wandb_min
 import argparse
 
@@ -37,35 +36,44 @@ elif torch.backends.mps.is_available():
 else:
     device = "cpu"
 
-# The final recipe (each value was measured):
-RECIPE = dict(
+# The training plan: what each of the three phases trains, for how long and with which learning rate.
+# Each value was measured and this is the only place that sets them. The data (crop, batch) and the
+# lower-level solver are set where they are used, below.
+TRAINING_PLAN = dict(
     version="r2",  # tag in the output names
-    # Tweedie (bf16 score step, batch 16): fixed in steps, not epochs (it only sets a stable starting
-    # scale; the loss plateaus at ~50k steps). The lr decays to the bilevel's starting lr.
+    adabelief=True,  # optimizer of the fitting and the bilevel (False: Adam)
+    sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and both noise modes
+    # 1. Tweedie pretraining (bf16 score step, batch 16): fixed in steps, not epochs (it only sets a stable
+    # starting scale; the loss plateaus at ~50k steps). The lr decays to the bilevel's starting lr.
     pretrain_iterations=50000,
     pretrain_lr=(5e-4, 1e-4),  # start, end
+    pretrain_weight_decay=0,
     pretrain_val_every=220,  # validation interval of the Tweedie (it does not select: the last iteration is kept)
     pretrain_val_every_3d=2500,  # idem in 3D: validating the 12 volumes of 128^3 is expensive
+    score_sigma=3e-2,  # noise of the Tweedie with --noise fixed (blind: the range of the flags)
     scale_init=1.0,  # initial s (log scale)
-    fitting="IFT",  # alpha/scale fitting: exact hypergradient (JFB is biased in the scale), AdaBelief
+    # 2. alpha/scale fitting: only alpha and s are trained
+    fitting="IFT",  # exact hypergradient (JFB is biased in the scale)
     fitting_tol=1e-4,  # lower-level tolerance of the fitting
     fitting_epochs=5,  # it only sets a stable start: alpha and s stop moving by then, in 2D and 3D
+    fitting_lr=0.005,
     fitting_lr_decay=0.9,  # per epoch
-    # bilevel stages: (epochs, lower-level nmAPG tol, bf16 solver)
+    # 3. bilevel: every parameter, in stages (epochs, lower-level nmAPG tol, bf16 solver)
+    lr=1e-4,
+    jacobian_weight=1e-4,  # weight of the Jacobian regularization of the bilevel
     stages=((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False)),
     val_every_epochs=25,  # bilevel validation (and at the end); the best one is kept
-    sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and both noise modes
 )
 
 parser = argparse.ArgumentParser(description="Choosing evaluation setting")
-parser.add_argument("--problem", type=str, default="Denoising")
+parser.add_argument("--problem", choices=("Denoising", "Denoising3D"), default="Denoising")
 parser.add_argument("--hypergradient", type=str, default="JFB")
 parser.add_argument("--regularizer_name", type=str, default="TDV")
 # "True"/"False" as text (with type=bool any non-empty text, "False" included, was True)
 parser.add_argument("--load_pretrain", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
 parser.add_argument("--load_parameter_fitting", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
 # blind: sigma uniform per sample in [--sigma_min, --sigma_max]/255 in every phase, lmbd = 1 (R is not
-# told sigma); fixed: the authors' sigma (the operator's, 25.5/255; hyper_params.score_sigma in the Tweedie)
+# told sigma); fixed: the authors' sigma (the operator's, 25.5/255; TRAINING_PLAN["score_sigma"] in the Tweedie)
 parser.add_argument("--noise", choices=("blind", "fixed"), default="blind")
 parser.add_argument("--sigma_min", type=float, default=10.0)
 parser.add_argument("--sigma_max", type=float, default=40.0)
@@ -87,13 +95,13 @@ blind = inp.noise == "blind"
 assert not blind or 0 < inp.sigma_min <= inp.sigma_max
 assert inp.regularizer_name == "TDV", "this script trains the TDV only"
 sigma_range = (inp.sigma_min / 255, inp.sigma_max / 255) if blind else None
-sigma_val = [s / 255 for s in RECIPE["sigma_val"]]
+sigma_val = [s / 255 for s in TRAINING_PLAN["sigma_val"]]
 problem = inp.problem  # Denoising or Denoising3D
 is3d = problem == "Denoising3D"
-# output names: the noise mode, 3D (with its border cubes) and the seed (the recipe is fixed)
+# output names: the noise mode, 3D (with its border cubes) the seed and the version of the plan
 border = f"_border{100 * inp.border_fraction:g}" if inp.border_fraction > 0 else ""
 suffix = ((f"_blind{inp.sigma_min:g}-{inp.sigma_max:g}" if blind else "_fixed") + ("_3d" + border if is3d else "")
-          + f"_seed{inp.seed}_{RECIPE['version']}")
+          + f"_seed{inp.seed}_{TRAINING_PLAN['version']}")
 
 hypergradient_computation = inp.hypergradient  # IFT or JFB
 regularizer_name = inp.regularizer_name  # TDV
@@ -102,8 +110,6 @@ load_parameter_fitting = (
     inp.load_parameter_fitting or inp.resume
 )  # load pretrained weights and learned regularization and scaling parameter
 
-
-hyper_params = get_bilevel_hyperparameters(regularizer_name, problem)
 
 # Choose Regularizer
 if regularizer_name == "TDV":
@@ -122,7 +128,7 @@ if regularizer_name == "TDV":
         config.update(dim=3, pad_mode="symmetric")
     reg = TDV(**config).to(device)
 
-regularizer = ParameterLearningWrapper(reg, device=device, scale_init=RECIPE["scale_init"])
+regularizer = ParameterLearningWrapper(reg, device=device, scale_init=TRAINING_PLAN["scale_init"])
 lmbd = 1.0
 
 logger = logging.getLogger(__name__)
@@ -150,7 +156,7 @@ if not os.path.isdir(f"weights/bilevel_{problem}"):
     os.mkdir(f"weights/bilevel_{problem}")
 pretrain_file = f"weights/score_for_{problem}/{regularizer_name}_score_training_for_{problem}{suffix}.pt"
 fitting_file = (f"weights/score_parameter_fitting_for_{problem}/{regularizer_name}_fitted_parameters_with_"
-                f"{RECIPE['fitting']}_for_{problem}{suffix}.pt")
+                f"{TRAINING_PLAN['fitting']}_for_{problem}{suffix}.pt")
 bilevel_prefix = f"weights/bilevel_{problem}/{regularizer_name}_bilevel_{hypergradient_computation}_for_{problem}{suffix}"
 # nothing is overwritten: every output this run will write must not exist yet
 for f, written in ((pretrain_file, not load_pretrain and not load_parameter_fitting),
@@ -166,8 +172,8 @@ print(params)
 logger.info(f"Train {regularizer_name} with {hypergradient_computation} on {problem}")
 logger.info(f"The model has {params} parameters")
 logger.info("Parameters:")
-logger.info(f"{vars(inp)}, recipe: {RECIPE}")
-# W&B config: the flags, the recipe, the learning rates and the code version (commit; "+" if modified)
+logger.info(f"{vars(inp)}, plan: {TRAINING_PLAN}")
+# W&B config: the flags, the training plan and the code version (commit; "+" if modified)
 try:
     _commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     _dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True,
@@ -175,17 +181,9 @@ try:
     _commit += "+" if _dirty else ""
 except Exception:
     _commit = "?"
-wandb_config = {**vars(inp), **{f"recipe/{k}": v for k, v in RECIPE.items()}, "commit": _commit,
-                "fitting_lr": hyper_params.fitting_lr, "lr": hyper_params.lr, "parameters": params}
-logger.info(
-    f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_parameter_fitting}, score_sigma: {hyper_params.score_sigma}"
-)
-logger.info(
-    f"adabelief: {hyper_params.adabelief}, fitting_lr: {hyper_params.fitting_lr}, lr: {hyper_params.lr}"
-)
-logger.info(
-    f"jacobian_regularization: {hyper_params.jacobian_regularization}, jacobian_regularization_parameter: {hyper_params.jacobian_regularization_parameter}, lmbd: {lmbd}"
-)
+wandb_config = {**vars(inp), **{f"plan/{k}": v for k, v in TRAINING_PLAN.items()}, "commit": _commit,
+                "parameters": params}
+logger.info(f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_parameter_fitting}, lmbd: {lmbd}")
 
 physics, data_fidelity = get_operator(problem, device)
 
@@ -205,7 +203,6 @@ if problem == "Denoising":
 
     val_dataset = get_dataset("BSDS500_gray", test=False, transform=CenterCrop(321))
     # splitting in training and validation set
-    test_ratio = 0.1
     test_len = int(len(train_dataset) * 0.1)
     train_len = len(train_dataset) - test_len
     train_set = torch.utils.data.Subset(train_dataset, range(train_len))
@@ -248,27 +245,25 @@ if not is3d:
 
 if load_pretrain and not load_parameter_fitting:
     regularizer.load_state_dict(torch.load(pretrain_file))
-elif not load_parameter_fitting and not hyper_params.pretrain_epochs == 0:
+elif not load_parameter_fitting:
     # our Tweedie pretraining: by iterations, bf16 score step, the noise of the bilevel phase
-    for p in regularizer.parameters():
+    for p in regularizer.parameters():  # alpha and s included
         p.requires_grad_(True)
-    regularizer.alpha.requires_grad_(hyper_params.pretrain_alpha)
-    regularizer.scale.requires_grad_(hyper_params.pretrain_scale)
     pretrain_run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}_pretrain{suffix}",
                                   project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
     regularizer = score_training.score_training_iterations(
         regularizer,
         pretrain_dataloader,
         val_dataloader,
-        RECIPE["pretrain_iterations"],
-        sigma=hyper_params.score_sigma,
+        TRAINING_PLAN["pretrain_iterations"],
+        sigma=TRAINING_PLAN["score_sigma"],
         sigma_range=sigma_range,
         sigma_val=sigma_val,
-        lr=RECIPE["pretrain_lr"][0],
-        lr_end=RECIPE["pretrain_lr"][1],
-        weight_decay=hyper_params.pretrain_weight_decay,
+        lr=TRAINING_PLAN["pretrain_lr"][0],
+        lr_end=TRAINING_PLAN["pretrain_lr"][1],
+        weight_decay=TRAINING_PLAN["pretrain_weight_decay"],
         device=device,
-        val_every_iterations=RECIPE["pretrain_val_every_3d" if is3d else "pretrain_val_every"],
+        val_every_iterations=TRAINING_PLAN["pretrain_val_every_3d" if is3d else "pretrain_val_every"],
         logger=logger,
         wandb_run=pretrain_run,
         channels_last=True,
@@ -287,50 +282,46 @@ else:
         p.requires_grad_(False)
     regularizer.alpha.requires_grad_(True)
     regularizer.scale.requires_grad_(True)
-    regularizer.alpha.data = regularizer.alpha.data + np.log(
-        hyper_params.parameter_fitting_init
-    )
 
-    if hyper_params.do_parameter_fitting:
-        fit_run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}_fitting{suffix}",
-                                     project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
-        regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
-            regularizer,
-            physics,
-            data_fidelity,
-            lmbd,
-            fitting_dataloader,
-            val_dataloader,
-            epochs=RECIPE["fitting_epochs"],
-            mode=RECIPE["fitting"],
-            lower_level_step_size=1e-1,
-            lower_level_max_iter=1500,
-            lower_level_tol_train=RECIPE["fitting_tol"],
-            lower_level_tol_val=1e-4,
-            lr=hyper_params.fitting_lr,
-            momentum_optim=(0.5, 0.9),
-            adabelief=hyper_params.adabelief,
-            reg=False,  # jacobian_regularization,
-            reg_para=hyper_params.jacobian_regularization_parameter,
-            lr_decay=RECIPE["fitting_lr_decay"],
-            device=device,
-            verbose=False,
-            validation_epochs=5,
-            logger=logger,
-            sigma_range=sigma_range,
-            sigma_val=sigma_val,
-            wandb_run=fit_run,
-        )
-        wandb_min.close(fit_run)
+    fit_run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}_fitting{suffix}",
+                                 project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
+    regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
+        regularizer,
+        physics,
+        data_fidelity,
+        lmbd,
+        fitting_dataloader,
+        val_dataloader,
+        epochs=TRAINING_PLAN["fitting_epochs"],
+        mode=TRAINING_PLAN["fitting"],
+        lower_level_step_size=1e-1,
+        lower_level_max_iter=1500,
+        lower_level_tol_train=TRAINING_PLAN["fitting_tol"],
+        lower_level_tol_val=1e-4,
+        lr=TRAINING_PLAN["fitting_lr"],
+        momentum_optim=(0.5, 0.9),
+        adabelief=TRAINING_PLAN["adabelief"],
+        reg=False,  # no Jacobian regularization in the fitting
+        reg_para=TRAINING_PLAN["jacobian_weight"],
+        lr_decay=TRAINING_PLAN["fitting_lr_decay"],
+        device=device,
+        verbose=False,
+        validation_epochs=5,
+        logger=logger,
+        sigma_range=sigma_range,
+        sigma_val=sigma_val,
+        wandb_run=fit_run,
+    )
+    wandb_min.close(fit_run)
     torch.save(regularizer.state_dict(), fitting_file)
 
-# bilevel training: the stages of RECIPE; the lr is constant in the first two and decays to lr/10 over the last.
+# bilevel training: the stages of the plan; the lr is constant in the first two and decays to lr/10 over the last.
 # 3D: only the first two, so the lr stays constant
 
 per_epoch = len(train_dataloader)
-recipe_stages = RECIPE["stages"][:2] if is3d else RECIPE["stages"]
-stage_ends = np.cumsum([epochs for epochs, _, _ in recipe_stages]) * per_epoch
-stages = [(int(end), tol, bf16) for end, (_, tol, bf16) in zip(stage_ends, recipe_stages)]
+plan_stages = TRAINING_PLAN["stages"][:2] if is3d else TRAINING_PLAN["stages"]
+stage_ends = np.cumsum([epochs for epochs, _, _ in plan_stages]) * per_epoch
+stages = [(int(end), tol, bf16) for end, (_, tol, bf16) in zip(stage_ends, plan_stages)]
 for p in regularizer.parameters():
     p.requires_grad_(True)
 run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}{suffix}",
@@ -346,19 +337,19 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     lower_level_step_size=1e-1,
     lower_level_max_iter=1500,
     lower_level_tol_val=1e-4,
-    lr=hyper_params.lr,
-    reg=hyper_params.jacobian_regularization,
+    lr=TRAINING_PLAN["lr"],
+    reg=True,
     reg_batch=2 if is3d else None,  # 3D: the batch of 8 cubes does not fit in 16 GB at once
-    reg_para=hyper_params.jacobian_regularization_parameter,
+    reg_para=TRAINING_PLAN["jacobian_weight"],
     device=device,
     verbose=False,
     logger=logger,
-    adabelief=hyper_params.adabelief,
+    adabelief=TRAINING_PLAN["adabelief"],
     sigma_range=sigma_range,
     sigma_val=sigma_val,
     stages=stages,
     lower_lr_from=None if is3d else int(stage_ends[1]),
-    val_every_iterations=RECIPE["val_every_epochs"] * per_epoch,
+    val_every_iterations=TRAINING_PLAN["val_every_epochs"] * per_epoch,
     wandb_run=run,
     channels_last=True,
     savestr=bilevel_prefix,

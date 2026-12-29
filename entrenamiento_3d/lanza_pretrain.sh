@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 3D Tweedie pretraining (recipe r2: 50 000 steps, lr 5e-4 -> 1e-4, scale_init 1, bf16, blind noise of
+# 3D Tweedie pretraining (plan r2: 50 000 steps, lr 5e-4 -> 1e-4, scale_init 1, bf16, blind noise of
 # training_bilevel.py) over 48^3 cubes of every training volume (30 % across the edge of the brain), then the alpha/scale fitting (IFT, 225 steps
 # of 8 cubes), and then the bilevel in the same process. Extra flags pass through, e.g. --load_pretrain True to fit
 # an existing Tweedie. One run per GPU: waits until the GPU given as $1 is free.

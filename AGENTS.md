@@ -14,7 +14,7 @@ minutos y sin ajustar parámetros por sujeto.
 
 ## Código
 - Cambios chicos y directos: funciones antes que clases, sin abstracciones ni banderas de más.
-- Pedir visto bueno antes de cambiar la receta (`RECIPE`), la energía, `nmAPG`, el ADMM, un default o los nombres de los pesos.
+- Pedir visto bueno antes de cambiar la pauta de entrenamiento (`TRAINING_PLAN`), la energía, `nmAPG`, el ADMM, un default o los nombres de los pesos.
 - Si cambia un comportamiento, primero el test. Ningún test se afloja para que pase.
 - Correr todos los tests después de cada cambio, en CPU; cada uno debe salir 0:
   `for t in tests/test_*.py; do CUDA_VISIBLE_DEVICES="" python $t || echo "FALLA $t"; done`

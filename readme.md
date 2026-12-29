@@ -26,7 +26,7 @@ BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás
 ## Entrenar
 
 `training_bilevel.py` corre tres fases seguidas: Tweedie (pre-entrenamiento), ajuste de α y s, y bilevel.
-La receta es `RECIPE`, al comienzo del archivo.
+La pauta de entrenamiento (qué entrena cada fase, por cuánto y con qué lr) es `TRAINING_PLAN`, al comienzo del archivo.
 
 ```
 # 2D: parches de 128² de BSDS500
