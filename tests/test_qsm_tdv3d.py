@@ -58,7 +58,7 @@ def test_network_as_trained():
 
 
 def test_options_reach_the_admm():
-    # --alpha and --mu are the ADMM's and --lam multiplies R; without --tope, one step of nmAPG per iteration
+    # --alpha and --mu are the ADMM's and --lam multiplies R, with one step of nmAPG per iteration
     r = np.random.default_rng(0)
     chi = r.normal(0, 0.03, (12, 12, 12)).astype(np.float32)
     datos = qsm3d.prepara_datos(chi, np.full(chi.shape, 0.3), r.uniform(0.5, 1.5, chi.shape), chi,

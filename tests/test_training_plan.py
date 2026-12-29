@@ -28,7 +28,7 @@ def calls_of(problem):
     changes = [(score_training, "score_training_iterations", fake), (tdv.bilevel_training, "bilevel_training", fake),
                (tdv.datasets, "get_dataset", lambda *a, **k: data), (tdv.ldm3d, "get_ldm3d_train", lambda *a, **k: data),
                (tdv.ldm3d, "get_ldm3d_val", lambda volumes: calls.append(volumes) or data),
-               (qsm_tdv3d, "evaluador", lambda is3d, sigma: (is3d, sigma))]
+               (qsm_tdv3d, "evaluador", lambda is3d: is3d)]
     before, argv, cwd = [(o, n, getattr(o, n)) for o, n, _ in changes], sys.argv, os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         try:
@@ -60,9 +60,7 @@ def check(problem, stages, lower_lr_from, qsm_every):
     assert bilevel["stages"] == stages, bilevel["stages"]
     assert bilevel["lower_lr_from"] == lower_lr_from and bilevel["lr"] == 1e-4 and bilevel["mode"] == "JFB"
     assert bilevel["val_every_iterations"] == (5 if is3d else 25) * 45
-    assert bilevel["evaluate_qsm"][0] == is3d
-    sigma = bilevel["evaluate_qsm"][1]
-    assert abs(255 * sigma - (13.65 if is3d else 23.26)) < 0.01, sigma
+    assert bilevel["evaluate_qsm"] == is3d  # the evaluation does not know the noise of the training
     assert bilevel["qsm_every_epochs"] == qsm_every and "evaluate_qsm" not in fitting
 
 

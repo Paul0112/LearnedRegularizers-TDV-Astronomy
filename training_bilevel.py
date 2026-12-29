@@ -15,7 +15,6 @@ from tdv.bilevel_training import bilevel_training
 from tdv.datasets import get_dataset
 from tdv.ldm3d import get_ldm3d_train, get_ldm3d_val
 from tdv.model import TDV
-from tdv.noise import rms
 from tdv.operators import get_operator
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 from torchvision.transforms import (
@@ -211,9 +210,8 @@ logger.info(f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_para
 
 physics, data_fidelity = get_operator(problem, device)
 tol_val = TRAINING_PLAN["val_tol_3d" if is3d else "val_tol"]
-# before any training: without the QSM data it fails here. The noise: the root mean square of sigma
-sigma_rms = rms(sigma_range, zones) if blind else 25.5 / 255
-evaluate_qsm = None if inp.only_pretrain else qsm_tdv3d.evaluador(is3d, sigma_rms)
+# before any training: without the QSM data it fails here
+evaluate_qsm = None if inp.only_pretrain else qsm_tdv3d.evaluador(is3d)
 
 rotation_flip_transform = Compose(
     [

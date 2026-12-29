@@ -95,10 +95,10 @@ def corre(den, datos, sujeto, alpha, mu, iters, device, al_iterar=None):
                            subidas_para_cortar=None, al_iterar=al_iterar, **extra)
 
 
-def evaluador(is3d, sigma):
-    """Para training_bilevel.py: devuelve red -> NRMSE y XSIM en COSMOS y Sim2 con el ADMM no lineal de siempre. α y μ
-    no cambian entre épocas (sigma: el ruido de entrenamiento, media cuadrática), así que sólo cambia la red."""
-    alpha, lam = (qsm_tdv2d.OTHER_3D[0], LAM) if is3d else (qsm_tdv2d.OTHER_2D[0], 1.0)
+def evaluador(is3d):
+    """Para training_bilevel.py: devuelve red -> NRMSE y XSIM en COSMOS y Sim2 con el ADMM no lineal de siempre. α y μ son
+    los de los scripts, iguales en todas las épocas y con cualquier ruido de entrenamiento: sólo cambia la red."""
+    (alpha, sigma), lam = (qsm_tdv2d.OTHER_3D, LAM) if is3d else (qsm_tdv2d.OTHER_2D, 1.0)
     sujetos = {s: qsm_tdv2d.load_subject(s) for s in qsm_tdv2d.FASE}
     mu = {s: qsm_tdv2d.mu_from_phase(d, True, qsm_tdv2d.MU_ALPHA_3D if is3d else alpha, sigma) / lam for s, d in sujetos.items()}
     tope = TOPE if is3d else qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
@@ -133,10 +133,10 @@ def corre_sujeto(a, red, sujeto, device):
         if t % 25 == 0:
             print(f"{sujeto} it {t} NRMSE {nrmse:.2f} x_update {xu:.2f} | {time.time() - t0:.0f} s", flush=True)
 
-    r = corre(denoiser_3d(red, a.tope, 1e-2, log, clipping=a.clipping), datos, sujeto, alpha, mu, a.iters, device, al_iterar)
+    r = corre(denoiser_3d(red, TOPE, 1e-2, log, clipping=a.clipping), datos, sujeto, alpha, mu, a.iters, device, al_iterar)
     segundos = time.time() - t0
     m = qsm3d.metricas_chi(r["chi"], datos)
-    fila = dict(vars(a), output=str(a.output), subject=sujeto, alpha=alpha, mu=mu, mu2=qsm_tdv2d.mu2_rule(datos, True),
+    fila = dict(vars(a), output=str(a.output), tope=TOPE, subject=sujeto, alpha=alpha, mu=mu, mu2=qsm_tdv2d.mu2_rule(datos, True),
                 final=r["nrmse_final"], minimo=r["nrmse_min"], it_min=r["it_min"],
                 xsim=float(m["xsim"]), hfen=float(m["hfen_pct"]),
                 x_update_mediana20=float(np.median(r["x_update"][-20:])),
@@ -162,7 +162,6 @@ if __name__ == "__main__":
     p.add_argument("--mu", type=float, default=None, help="por defecto, desde la fase del sujeto")
     p.add_argument("--lam", type=float, default=LAM, help="multiplica R")
     p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER)
-    p.add_argument("--tope", type=int, default=TOPE, help="pasos de nmAPG por vuelta")
     p.add_argument("--clipping", action=argparse.BooleanOptionalAction, default=True,
                    help="la red ve la entrada entre -1 y 1 y el exceso pasa sin tocar; --no-clipping lo apaga")
     p.add_argument("--output", type=Path, default=SALIDA)

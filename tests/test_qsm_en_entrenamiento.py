@@ -54,7 +54,7 @@ def test_evaluation_leaves_the_network_as_it_was():
     for dim in (2, 3):
         red = model(dim).train()
         before = {k: v.clone() for k, v in red.state_dict().items()}
-        row = with_fakes(lambda: qsm_tdv3d.evaluador(dim == 3, 0.1)(red))
+        row = with_fakes(lambda: qsm_tdv3d.evaluador(dim == 3)(red))
         assert set(row) == {f"qsm/{m}_{s}" for m in ("nrmse", "nrmse_min", "xsim") for s in ("cosmos", "sim2")}
         assert all(math.isfinite(v) for v in row.values()), row
         assert red.training and all(torch.equal(v, before[k]) for k, v in red.state_dict().items())
@@ -63,16 +63,34 @@ def test_evaluation_leaves_the_network_as_it_was():
 def test_3d_evaluation_equals_the_admm_script():
     # the same alpha, mu / lambda and lambda * R as qsm_tdv3d.py, with one step of nmAPG
     red, datos = model(3), subject()
-    row = with_fakes(lambda: qsm_tdv3d.evaluador(True, 0.1)(red))
+    row = with_fakes(lambda: qsm_tdv3d.evaluador(True)(red))
     red.alpha.data += math.log(qsm_tdv3d.LAM)
     r = qsm_tdv3d.corre(qsm_tdv3d.denoiser_3d(red.eval(), 1, 1e-2, []), datos, "cosmos", qsm_tdv2d.OTHER_3D[0],
                         0.01 / qsm_tdv3d.LAM, 3, "cpu")
     assert row["qsm/nrmse_cosmos"] == r["nrmse_final"]
 
 
+def test_evaluation_uses_the_alpha_and_mu_of_the_scripts():
+    # the same for every network, whatever noise it is trained with: between two networks only the network changes
+    before, asked = qsm_tdv2d.mu_from_phase, []
+    qsm_tdv2d.mu_from_phase = lambda datos, nonlinear, alpha, sigma: asked.append((alpha, sigma)) or 0.01
+    load, qsm_tdv2d.load_subject = qsm_tdv2d.load_subject, lambda s: subject()
+    try:
+        for is3d in (False, True):
+            asked.clear()
+            qsm_tdv3d.evaluador(is3d)
+            if is3d:
+                qsm_tdv3d.alpha_y_mu("new.pt", "cosmos", None, None, qsm_tdv3d.LAM, None)
+            else:
+                qsm_tdv2d.network_defaults("new.pt", "cosmos", None, True, qsm_tdv2d.OTHER_2D)
+            assert len(asked) == 3 and len(set(asked)) == 1, asked
+    finally:
+        qsm_tdv2d.mu_from_phase, qsm_tdv2d.load_subject = before, load
+
+
 def test_a_failed_admm_does_not_stop_the_training():
     red = model(3)
-    row = with_fakes(lambda: qsm_tdv3d.evaluador(True, 0.1)(red), mu=math.nan)
+    row = with_fakes(lambda: qsm_tdv3d.evaluador(True)(red), mu=math.nan)
     assert math.isnan(row["qsm/nrmse_cosmos"]), row
 
 
@@ -89,7 +107,7 @@ def test_training_does_not_change_and_every_epoch_is_evaluated():
     calls = []
     with tempfile.TemporaryDirectory() as d:
         def run():
-            evalua = qsm_tdv3d.evaluador(False, 0.1)
+            evalua = qsm_tdv3d.evaluador(False)
             return train(lambda reg: calls.append(1) or evalua(reg), savestr=d + "/net")
         a = with_fakes(run)
         assert {f.name for f in Path(d).glob("net_it*.pt")} == {f"net_it{i}.pt" for i in (0, 2, 4, 6, 8)}
