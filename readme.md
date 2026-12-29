@@ -64,7 +64,14 @@ python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denois
 
 - `TDV_bilevel_{JFB,IFT}_for_Denoising.pt` y `TDV_fitted_parameters_with_IFT_for_Denoising.pt`: los de los autores.
 - `TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt`: nuestra red 2D final, la que usa `qsm_tdv2d.py`.
-- Las redes 3D no están incluidas.
+- `weights/bilevel_Denoising3D/`: redes 3D (ruido ciego σ 10–40). QSM en COSMOS, no lineal, cada una en su mejor fuerza (NRMSE / XSIM;
+  un sujeto y una semilla, `docs/DUDAS.md`, punto 112):
+
+| Archivo (`TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_…`) | Red | COSMOS |
+|---|---|---|
+| `seed0_r2_ep25.pt` | época 25, sin cubos de borde; la mejor | 29.26 % / 0.819 |
+| `seed0_r2_ep50.pt` | época 50, sin cubos de borde | 30.33 % / 0.810 |
+| `border30_seed0_r2_ep50.pt` | sigue la 25 con 30 % de cubos de borde hasta la 50 | 29.50 % / 0.817 |
 
 ## Dónde está cada cosa
 
