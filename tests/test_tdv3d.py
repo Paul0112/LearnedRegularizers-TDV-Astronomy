@@ -7,10 +7,11 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from priors import ParameterLearningWrapper, TDV
-from priors.tdv.conv import (Conv2d, Conv3d, ConvScale3d, ConvScaleTranspose3d, Pad, joint_gain,
+from tdv import score_training
+from tdv.model import TDV
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from tdv.conv import (Conv2d, Conv3d, ConvScale3d, ConvScaleTranspose3d, Pad, joint_gain,
                              symmetric_pad, symmetric_pad_T)
-from training_methods import score_training
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = os.path.join(ROOT, "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt")
@@ -188,7 +189,7 @@ def test_fitting_3d_cpu():
     masked validation PSNR ignores what lies outside the mask."""
     from deepinv.optim import L2
     from deepinv.physics import Denoising, GaussianNoise
-    from training_methods import bilevel_training
+    from tdv.bilevel_training import bilevel_training
 
     torch.manual_seed(0)
     reg = ParameterLearningWrapper(
@@ -232,7 +233,7 @@ def test_bilevel_3d_cpu():
     weights, and its 3D checkpoint loads."""
     from deepinv.optim import L2
     from deepinv.physics import Denoising, GaussianNoise
-    from training_methods import bilevel_training
+    from tdv.bilevel_training import bilevel_training
 
     torch.manual_seed(0)
     reg = ParameterLearningWrapper(
@@ -257,7 +258,7 @@ def test_bilevel_resume():
     import tempfile
     from deepinv.optim import L2
     from deepinv.physics import Denoising, GaussianNoise
-    from training_methods import bilevel_training
+    from tdv.bilevel_training import bilevel_training
 
     def run(prefix, end, resume=False):
         torch.manual_seed(0)
@@ -291,7 +292,7 @@ def test_jacobian_term_any_dimension():
     or in parts: with grad R = c x it is c^2, with gradient 2 c reg_para if c^2 >= 200 and none below."""
     from deepinv.optim import L2
     from deepinv.physics import Denoising, GaussianNoise
-    from training_methods import bilevel_training
+    from tdv.bilevel_training import bilevel_training
 
     class Quadratic(torch.nn.Module):
         def __init__(self, c):
@@ -335,7 +336,7 @@ def test_border_cubes_data():
     import numpy as np
     from scipy import ndimage
 
-    from dataset import ldm3d
+    from tdv import ldm3d
 
     with tempfile.TemporaryDirectory() as tmp:
         root, rng = Path(tmp), np.random.default_rng(0)
@@ -376,7 +377,7 @@ def test_masked_training_3d_cpu():
     the result."""
     from deepinv.optim import L2
     from deepinv.physics import Denoising, GaussianNoise
-    from training_methods import bilevel_training
+    from tdv.bilevel_training import bilevel_training
 
     torch.manual_seed(1)
     x = torch.rand(4, 1, 8, 8, 8)

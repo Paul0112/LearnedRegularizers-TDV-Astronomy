@@ -4,7 +4,7 @@
 # of 8 cubes), and then the bilevel in the same process. Extra flags pass through, e.g. --load_pretrain True to fit
 # an existing Tweedie. One run per GPU: waits until the GPU given as $1 is free.
 #
-#   systemd-run --user --unit tdv3d-pretrain -p WorkingDirectory=$PWD entrenamiento_3d/lanza_pretrain.sh 0
+#   systemd-run --user --unit tdv3d-pretrain -p WorkingDirectory=$PWD lanzadores/lanza_3d_pretrain.sh 0
 set -uo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p resultados/logs

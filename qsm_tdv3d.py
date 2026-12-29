@@ -19,8 +19,9 @@ import qsm_tdv2d
 from ddr import qsm3d
 from deepinv.optim import L2
 from deepinv.physics import Denoising
-from evaluation.nmAPG import reconstruct_nmAPG
-from priors import TDV, ParameterLearningWrapper
+from tdv.model import TDV
+from tdv.nmAPG import reconstruct_nmAPG
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 MARGEN = 16
 # Lo que escribe una corrida, junto a lo del 2D: una línea JSON por reconstrucción y la χ en .npz

@@ -8,12 +8,12 @@ import torch
 torch.set_num_threads(8)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from evaluation import reconstruct_nmAPG
-from operators import get_operator
-from priors import ParameterLearningWrapper, TDV
-from training_methods import bilevel_training
-from training_methods.bilevel_training import lr_at
-from training_methods.utils import wandb_min
+from tdv import wandb_min
+from tdv.bilevel_training import bilevel_training, lr_at
+from tdv.model import TDV
+from tdv.nmAPG import reconstruct_nmAPG
+from tdv.operators import get_operator
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 CKPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt")
 

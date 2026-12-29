@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import qsm_tdv2d as q
-from priors.tdv.model import k1_norm_for
+from tdv.model import k1_norm_for
 
 WEIGHTS = ROOT / "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt"
 torch.set_num_threads(8)
@@ -104,7 +104,7 @@ def test_fast_admm_in_both_models():
 
 def test_max_ls_caps_the_energies():
     # a condition that never holds (an energy that grows at every call): max_ls trials per line search; the default is 150
-    from evaluation.nmAPG import nmAPG
+    from tdv.nmAPG import nmAPG
 
     def energies(**kw):
         n = [0]

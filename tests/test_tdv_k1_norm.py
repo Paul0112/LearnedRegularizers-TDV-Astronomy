@@ -6,9 +6,9 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from priors.tdv.model import TDV
-from priors.tdv.conv import joint_gain
-from priors.parameter_learning_wrapper import ParameterLearningWrapper
+from tdv.model import TDV
+from tdv.conv import joint_gain
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CKPT = os.path.join(ROOT, "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt")

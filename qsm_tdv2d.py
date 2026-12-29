@@ -33,9 +33,9 @@ from deepinv.optim import L2
 from deepinv.physics import Denoising
 
 from ddr import qsm3d
-from evaluation.nmAPG import reconstruct_nmAPG
-from priors import TDV, ParameterLearningWrapper
-from priors.tdv.model import k1_norm_for
+from tdv.model import TDV, k1_norm_for
+from tdv.nmAPG import reconstruct_nmAPG
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 # only the data: datasets/qsm_cosmos and datasets/qsm_sim2_me
 TRAINING_TDV = Path(os.environ.get("TRAINING_TDV", Path.home() / "Documents/Training-TDV"))

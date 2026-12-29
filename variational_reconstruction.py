@@ -1,27 +1,21 @@
 """
-This script provides the main evaluation routine of the learned regularizers in the chapter.
+Evaluation of a TDV checkpoint as a denoiser on BSD68 (Experiment 1 of the chapter).
 We solve the variational problem
 d(Hx,y)+lmbd*R(x)
-where d is the data fidelity term and R the regularizer.
+where d is the data fidelity term and R the regularizer, and report the mean PSNR.
 
-A description how to use this script (and to define the input arguments) is given in the readme file
-within the section "Reproduce the Evaluation Runs (Experiment 1)".
+How to use it: section "Evaluar el denoiser en BSD68" of the readme.
 """
 
 import os
-import sys
-
-parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if parent_dir not in sys.path:
-    sys.path.insert(0, parent_dir)
 
 import torch
 import argparse
-from priors import TDV, ParameterLearningWrapper
-from operators import get_operator, get_evaluation_setting
-from evaluation import evaluate
+from tdv.model import TDV, k1_norm_for
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from tdv.operators import get_evaluation_setting
+from tdv.evaluate import evaluate
 from deepinv.utils.plotting import plot
-from priors.tdv.model import k1_norm_for
 from deepinv.physics import GaussianNoise
 import logging
 import datetime
@@ -40,8 +34,9 @@ parser = argparse.ArgumentParser(description="Choosing evaluation setting")
 parser.add_argument("--evaluation_mode", type=str, default="IFT")
 parser.add_argument("--problem", type=str, default="Denoising")
 parser.add_argument("--regularizer_name", type=str, default="TDV")
-parser.add_argument("--only_first", type=bool, default=False)
-parser.add_argument("--save_results", type=bool, default=False)
+# "True"/"False" as text (with type=bool any non-empty text, "False" included, was True)
+parser.add_argument("--only_first", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
+parser.add_argument("--save_results", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
 # --sigma (0-255): test noise, lmbd stays 1 (blind use); --weights: checkpoint to load. Without them:
 # the chapter's setting (the operator's noise). Our TDV checkpoints (training_bilevel.py) have K1 spectral_joint;
 # the authors' files (named ..._for_<problem>.pt) the chapter's per-filter l2.

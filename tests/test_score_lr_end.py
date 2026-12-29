@@ -5,9 +5,10 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from priors import TDV, ParameterLearningWrapper
-from training_methods.score_training import score_training_iterations
-from training_methods.utils.adabelief import AdaBelief
+from tdv.adabelief import AdaBelief
+from tdv.model import TDV
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from tdv.score_training import score_training_iterations
 
 
 def _run(lr_end):

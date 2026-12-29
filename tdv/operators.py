@@ -7,7 +7,7 @@ For evaluation, we use the get_evaluation_setting function which additionally re
 
 from deepinv.physics import Denoising, GaussianNoise
 from deepinv.optim import L2
-from dataset import get_dataset
+from .datasets import get_dataset
 
 
 def get_evaluation_setting(problem, device, root=None):

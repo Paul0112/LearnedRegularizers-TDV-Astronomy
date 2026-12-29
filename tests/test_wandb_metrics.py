@@ -7,9 +7,10 @@ from deepinv.optim import L2
 from deepinv.physics import Denoising
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from priors import TDV, ParameterLearningWrapper
-from training_methods.bilevel_training import bilevel_training
-from training_methods.score_training import score_training_iterations
+from tdv.bilevel_training import bilevel_training
+from tdv.model import TDV
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from tdv.score_training import score_training_iterations
 
 
 class FakeRun:

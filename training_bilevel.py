@@ -8,9 +8,13 @@ it trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D networ
 import subprocess
 
 import torch
-from training_methods import bilevel_training, score_training
-from dataset import get_dataset
-from priors import ParameterLearningWrapper, TDV
+from tdv import score_training, wandb_min
+from tdv.bilevel_training import bilevel_training
+from tdv.datasets import get_dataset
+from tdv.ldm3d import get_ldm3d_train, get_ldm3d_val
+from tdv.model import TDV
+from tdv.operators import get_operator
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 from torchvision.transforms import (
     RandomCrop,
     RandomVerticalFlip,
@@ -20,13 +24,10 @@ from torchvision.transforms import (
     RandomApply,
     RandomRotation,
 )
-from operators import get_operator
-from dataset.ldm3d import get_ldm3d_train, get_ldm3d_val
 import logging
 import datetime
 import numpy as np
 import os
-from training_methods.utils import wandb_min
 import argparse
 
 if torch.cuda.is_available():

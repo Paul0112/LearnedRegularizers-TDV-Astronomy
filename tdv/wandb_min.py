@@ -8,7 +8,7 @@ import os
 
 import torch
 
-from priors.tdv.conv import joint_gain
+from .conv import joint_gain
 
 _dead = set()  # ids of runs that already failed once
 

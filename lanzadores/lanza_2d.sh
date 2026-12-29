@@ -6,7 +6,7 @@
 #   fijo:    the authors' fixed noise, with its own Tweedie (same pipeline).
 # Validation at sigma 15/25/35 in every phase and for the three.
 #
-#   systemd-run --user --unit tdv-final-gpu0 -p WorkingDirectory=$PWD entrenamiento_final/lanza.sh
+#   systemd-run --user --unit tdv-final-gpu0 -p WorkingDirectory=$PWD lanzadores/lanza_2d.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p resultados/logs
