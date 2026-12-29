@@ -3,9 +3,10 @@ channels:
   - defaults
 dependencies:
   # basic programs
-  - python=3.12
+  - python=3.13
   - pip:
     - numpy
+    - scipy
     - matplotlib
     - torch
     - torchvision

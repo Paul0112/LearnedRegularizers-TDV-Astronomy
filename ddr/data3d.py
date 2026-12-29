@@ -1,4 +1,4 @@
-"""Datos 3D: volúmenes `[D, H, W]`, parches cúbicos con las 48 simetrías del cubo y ruido ciego.
+"""Datos 3D: volúmenes `[D, H, W]`, parches cúbicos con las 48 simetrías del cubo.
 
 Los volúmenes son los `.npy` float16 en [0, 1] de `datasets/cache_ldm100k3d.py`; un lote de parches
 es `[B, 1, P, P, P]` (`[B, 2, P, P, P]` con cubos de borde: limpia y máscara). El parche `i` depende
@@ -17,25 +17,6 @@ import numpy as np
 import torch
 from scipy import ndimage
 from torch.utils.data import Dataset
-
-from .data import _filtra, add_noise, list_images, psnr
-
-__all__ = [
-    "ORIENTACIONES",
-    "PatchDataset3D",
-    "VolumeDataset3D",
-    "esquinas_validas",
-    "load_volume",
-    "orienta",
-    "add_noise",
-    "add_noise_ciego",
-    "cubo_de_borde_valido",
-    "enmascara_cubo",
-    "erosiona_cubo",
-    "esquinas_borde",
-    "psnr",
-    "valor_del_borde",
-]
 
 
 # Los números de cada constante, en el bloque final.
@@ -59,6 +40,33 @@ def _carga(path: str | Path, dtype: type) -> np.ndarray:
     if a.ndim != 3:
         raise ValueError(f"{Path(path).name}: forma {a.shape}, se esperaba [D, H, W]")
     return a.astype(dtype, copy=False)
+
+
+def list_images(root: str | Path, splits: Sequence[str]) -> list[Path]:
+    """Archivos de `<root>/images/<split>/`, en orden estable."""
+    root = Path(root)
+    files: list[Path] = []
+    for split in splits:
+        directory = root / "images" / split
+        if not directory.is_dir():
+            raise FileNotFoundError(f"no existe el split {split!r} en {root / 'images'}")
+        files.extend(sorted(p for p in directory.iterdir() if p.suffix == ".npy"))
+    if not files:
+        raise FileNotFoundError(f"sin imágenes en {root} para {tuple(splits)}")
+    return files
+
+
+def _filtra(files: Sequence[str | Path], names: Sequence[str] | None) -> list[Path]:
+    """`files` como `Path`, restringidos a los de `names` (por nombre sin extensión)."""
+    files = [Path(f) for f in files]
+    if names is None:
+        return files
+    wanted = {Path(n).stem for n in names}
+    files = [p for p in files if p.stem in wanted]
+    missing = wanted - {p.stem for p in files}
+    if missing:
+        raise FileNotFoundError(f"faltan {len(missing)}: {sorted(missing)[:5]}")
+    return files
 
 
 def load_volume(path: str | Path) -> np.ndarray:
@@ -180,35 +188,6 @@ def orienta(vol: np.ndarray, k: int) -> np.ndarray:
     vol = vol.transpose(*range(n), *(n + p for p in perm))
     ejes = tuple(n + e for e, f in enumerate(flips) if f)
     return np.flip(vol, ejes) if ejes else vol
-
-
-# --- RUIDO CIEGO -----------------------------------------------------------------------------
-
-def add_noise_ciego(y: torch.Tensor, sigma_min: float, sigma_max: float, generator=None,
-                    noise_scale: float = 255.0, log: bool = False,
-                    fraccion_limpias: float = 0.0) -> tuple[torch.Tensor, torch.Tensor]:
-    """Ruido gaussiano con un sigma por muestra, uniforme (o log-uniforme, con `log`) en
-    [sigma_min, sigma_max], en las unidades de `add_noise`; con `fraccion_limpias` p, cada muestra
-    queda sin ruido con probabilidad p. Devuelve `(ruidosa, sigmas)`."""
-    if sigma_min > sigma_max:
-        raise ValueError(f"sigma_min {sigma_min} > sigma_max {sigma_max}")
-    if log and not sigma_min > 0:
-        raise ValueError(f"log: sigma_min {sigma_min} tiene que ser > 0")
-    if not 0 <= fraccion_limpias < 1:
-        raise ValueError(f"fraccion_limpias {fraccion_limpias} tiene que estar en [0, 1)")
-    n = y.shape[0]
-    # Orden de los sorteos (fijo): sigmas, limpias, ruido.
-    u = torch.rand(n, generator=generator, dtype=y.dtype, device=y.device)
-    if log:
-        sigmas = torch.exp(math.log(sigma_min) + (math.log(sigma_max) - math.log(sigma_min)) * u)
-    else:
-        sigmas = sigma_min + (sigma_max - sigma_min) * u
-    if fraccion_limpias > 0:
-        limpias = torch.rand(n, generator=generator, dtype=y.dtype, device=y.device)
-        sigmas = torch.where(limpias < fraccion_limpias, torch.zeros_like(sigmas), sigmas)
-    noise = torch.randn(y.shape, generator=generator, dtype=y.dtype, device=y.device)
-    escala = (sigmas / noise_scale).view(n, *([1] * (y.ndim - 1)))
-    return y + escala * noise, sigmas
 
 
 # --- DATASETS --------------------------------------------------------------------------------
@@ -454,8 +433,6 @@ def _del_disco(path: str | Path) -> np.ndarray:
 # más entre 1 y 2 (¿de borde?), y en los de borde 2 son pares (esquina, erosión). Los aumentos de
 # intensidad van al final para que prenderlos no cambie la geometría. Sin las opciones el flujo
 # es bit a bit el mismo: `tests/test_data3d.py` lo fija con el sha256 de 50 parches.
-# En `add_noise_ciego` el sorteo de los sigmas va antes que el ruido: con sigma_min == sigma_max
-# el ruido NO es el de `add_noise`.
 
 # --- DEL DISCO -------------------------------------------------------------------------------
 # En RAM, un volumen de la cache ocupa ~10 MB y su índice ~1.2 MB (esquinas 0.22, de borde 0.35,

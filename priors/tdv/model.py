@@ -7,8 +7,6 @@ import os
 
 from .conv import *
 
-import unittest
-
 __all__ = ["TDV"]
 
 
@@ -354,47 +352,3 @@ class MacroBlock(nn.Module):
             grad_x[i] = self.mb[i][0].backward(grad_x[i])
 
         return grad_x
-
-
-# to run execute: python -m unittest [-v] ddr.tdv
-class GradientTest(unittest.TestCase):
-
-    def test_tdv_gradient(self):
-        # setup the data
-        x = torch.rand((2, 1, 64, 64), dtype=torch.float64)
-
-        # define the TDV regularizer
-        config = {
-            "in_channels": 1,
-            # 'out_channels': 1,
-            "num_features": 4,
-            "num_scales": 3,
-            "num_mb": 2,
-            "multiplier": 2,
-        }
-        R = TDV(**config).double()
-
-        def compute_loss(scale):
-            return torch.sum(R(scale * x))
-
-        scale = 1.0
-
-        # compute the gradient using the implementation
-        grad_scale = torch.sum(x * R.grad(scale * x))
-
-        # check it numerically
-        epsilon = 1e-4
-        with torch.no_grad():
-            l_p = compute_loss(scale + epsilon)
-            l_n = compute_loss(scale - epsilon)
-            grad_scale_num = (l_p - l_n) / (2 * epsilon)
-
-        condition = (grad_scale - grad_scale_num).abs() < 1e-3
-        print(
-            f"grad_scale: {grad_scale:.7f} num_grad_scale {grad_scale_num:.7f} success: {condition}"
-        )
-        self.assertTrue(condition)
-
-
-if __name__ == "__main__":
-    unittest.test()

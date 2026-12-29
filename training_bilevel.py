@@ -8,17 +8,9 @@ trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D network, 
 import subprocess
 
 import torch
-from training_methods import bilevel_training, score_training, bilevel_training_maid
+from training_methods import bilevel_training, score_training
 from dataset import get_dataset
-from priors import (
-    ParameterLearningWrapper,
-    WCRR,
-    ICNNPrior,
-    IDCNNPrior,
-    LSR,
-    TDV,
-    LocalAR,
-)
+from priors import ParameterLearningWrapper, TDV
 from torchvision.transforms import (
     RandomCrop,
     RandomVerticalFlip,
@@ -93,11 +85,10 @@ np.random.seed(inp.seed)
 torch.backends.cudnn.benchmark = True
 blind = inp.noise == "blind"
 assert not blind or 0 < inp.sigma_min <= inp.sigma_max
-assert not blind or inp.hypergradient != "IFT-MAID", "variable noise is not implemented for MAID"
 assert inp.regularizer_name == "TDV", "this script trains the TDV only"
 sigma_range = (inp.sigma_min / 255, inp.sigma_max / 255) if blind else None
 sigma_val = [s / 255 for s in RECIPE["sigma_val"]]
-problem = inp.problem  # Denoising, Denoising3D or CT
+problem = inp.problem  # Denoising or Denoising3D
 is3d = problem == "Denoising3D"
 # output names: the noise mode, 3D (with its border cubes) and the seed (the recipe is fixed)
 border = f"_border{100 * inp.border_fraction:g}" if inp.border_fraction > 0 else ""
@@ -105,7 +96,7 @@ suffix = ((f"_blind{inp.sigma_min:g}-{inp.sigma_max:g}" if blind else "_fixed") 
           + f"_seed{inp.seed}_{RECIPE['version']}")
 
 hypergradient_computation = inp.hypergradient  # IFT or JFB
-regularizer_name = inp.regularizer_name  # CRR, WCRR, ICNN, IDCNN, LAR, TDV or LSR
+regularizer_name = inp.regularizer_name  # TDV
 load_pretrain = inp.load_pretrain  # load pretrained weights given that they exist
 load_parameter_fitting = (
     inp.load_parameter_fitting or inp.resume
@@ -115,33 +106,7 @@ load_parameter_fitting = (
 hyper_params = get_bilevel_hyperparameters(regularizer_name, problem)
 
 # Choose Regularizer
-if regularizer_name == "CRR":
-    reg = WCRR(
-        sigma=0.1,
-        weak_convexity=0.0,
-    ).to(device)
-elif regularizer_name == "WCRR":
-    reg = WCRR(
-        sigma=0.1,
-        weak_convexity=1.0,
-    ).to(device)
-elif regularizer_name == "ICNN":
-    reg = ICNNPrior(in_channels=1, channels=32, device=device, kernel_size=5).to(device)
-elif regularizer_name == "IDCNN":
-    reg = IDCNNPrior(in_channels=1, channels=32, device=device, kernel_size=5).to(
-        device
-    )
-elif regularizer_name == "LAR":
-    reg = LocalAR(
-        in_channels=1,
-        pad=True,
-        use_bias=False,
-        n_patches=-1,
-        reduction="sum",
-        output_factor=1 / 142**2,
-        pretrained=None,
-    ).to(device)
-elif regularizer_name == "TDV":
+if regularizer_name == "TDV":
     config = dict(
         in_channels=1,
         num_features=32,
@@ -156,13 +121,6 @@ elif regularizer_name == "TDV":
         # (the grad of R at a voxel reaches ~85 voxels away)
         config.update(dim=3, pad_mode="symmetric")
     reg = TDV(**config).to(device)
-elif regularizer_name == "LSR":
-    reg = LSR(
-        nc=[32, 64, 128, 256],
-        pretrained_denoiser=False,
-        alpha=1.0,
-        sigma=hyper_params.score_sigma,
-    ).to(device)
 
 regularizer = ParameterLearningWrapper(reg, device=device, scale_init=RECIPE["scale_init"])
 lmbd = 1.0
@@ -251,9 +209,6 @@ if problem == "Denoising":
     test_len = int(len(train_dataset) * 0.1)
     train_len = len(train_dataset) - test_len
     train_set = torch.utils.data.Subset(train_dataset, range(train_len))
-    if hypergradient_computation == "IFT-MAID":
-        train_dataset_MAID = get_dataset("BSDS500_gray", test=False)
-        train_set_MAID = torch.utils.data.Subset(train_dataset_MAID, range(train_len))
     pretrain_dataset = train_set
     val_set = torch.utils.data.Subset(val_dataset, range(train_len, len(train_dataset)))
     train_dataloader = torch.utils.data.DataLoader(
@@ -282,27 +237,6 @@ elif is3d:
     )
     train_dataloader = fitting_dataloader
 
-elif problem == "CT":
-    train_dataset = get_dataset("LoDoPaB", test=False)
-    pretrain_dataset = get_dataset(
-        "LoDoPaB", test=False, transform=rotation_flip_transform
-    )
-    val_dataset = get_dataset("LoDoPaB", test=False)
-    # splitting in training and validation set
-    test_ratio = 0.1
-    test_len = int(len(train_dataset) * 0.1)
-    train_len = len(train_dataset) - test_len
-    train_set = torch.utils.data.Subset(train_dataset, range(train_len))
-    val_set = torch.utils.data.Subset(val_dataset, range(train_len, len(train_dataset)))
-    train_dataloader = torch.utils.data.DataLoader(
-        train_set, batch_size=8, shuffle=True, drop_last=True, num_workers=8
-    )
-    fitting_set = get_dataset("LoDoPaB_val")
-    # use smaller dataset for parameter fitting
-    fitting_dataloader = torch.utils.data.DataLoader(
-        fitting_set, batch_size=5, shuffle=True, drop_last=True, num_workers=8
-    )
-
 
 val_dataloader = torch.utils.data.DataLoader(
     val_set, batch_size=1, shuffle=False, drop_last=True, num_workers=0 if is3d else 8
@@ -318,11 +252,6 @@ elif not load_parameter_fitting and not hyper_params.pretrain_epochs == 0:
     # our Tweedie pretraining: by iterations, bf16 score step, the noise of the bilevel phase
     for p in regularizer.parameters():
         p.requires_grad_(True)
-    if (
-        regularizer_name == "IDCNN" and problem == "CT"
-    ):  # to ensure that the variational problem has a solution after pretraining, we enforce convexity of the IDCNN in the pretraining
-        regularizer.regularizer.icnn2.wz.weight.data.fill_(0)
-        regularizer.regularizer.icnn2.wz.weight.requires_grad_(False)
     regularizer.alpha.requires_grad_(hyper_params.pretrain_alpha)
     regularizer.scale.requires_grad_(hyper_params.pretrain_scale)
     pretrain_run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}_pretrain{suffix}",
@@ -362,11 +291,6 @@ else:
         hyper_params.parameter_fitting_init
     )
 
-    if (
-        regularizer_name == "WCRR" and problem == "Denoising"
-    ):  # don't tune the regularization parameter for the WCRR to ensure 1-weak convexity, use beta instead
-        regularizer.alpha.requires_grad_(False)
-        regularizer.regularizer.beta.requires_grad_(True)
     if hyper_params.do_parameter_fitting:
         fit_run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}_fitting{suffix}",
                                      project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
@@ -377,7 +301,7 @@ else:
             lmbd,
             fitting_dataloader,
             val_dataloader,
-            epochs=100 if problem == "CT" else RECIPE["fitting_epochs"],
+            epochs=RECIPE["fitting_epochs"],
             mode=RECIPE["fitting"],
             lower_level_step_size=1e-1,
             lower_level_max_iter=1500,
@@ -391,8 +315,7 @@ else:
             lr_decay=RECIPE["fitting_lr_decay"],
             device=device,
             verbose=False,
-            dynamic_range_psnr=problem == "CT",
-            validation_epochs=25 if problem == "CT" else 5,
+            validation_epochs=5,
             logger=logger,
             sigma_range=sigma_range,
             sigma_val=sigma_val,
@@ -410,70 +333,37 @@ stage_ends = np.cumsum([epochs for epochs, _, _ in recipe_stages]) * per_epoch
 stages = [(int(end), tol, bf16) for end, (_, tol, bf16) in zip(stage_ends, recipe_stages)]
 for p in regularizer.parameters():
     p.requires_grad_(True)
-if regularizer_name == "WCRR":  # fix regularization parameter to ensure 1-weak convexit
-    regularizer.alpha.requires_grad_(False)
-run = None
-if not hypergradient_computation == "IFT-MAID":
-    run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}{suffix}",
-                             project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
-    regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
-        regularizer,
-        physics,
-        data_fidelity,
-        lmbd,
-        train_dataloader,
-        val_dataloader,
-        mode=hypergradient_computation,
-        lower_level_step_size=1e-1,
-        lower_level_max_iter=1500,
-        lower_level_tol_val=1e-4,
-        lr=hyper_params.lr,
-        reg=hyper_params.jacobian_regularization,
-        reg_batch=2 if is3d else None,  # 3D: the batch of 8 cubes does not fit in 16 GB at once
-        reg_para=hyper_params.jacobian_regularization_parameter,
-        device=device,
-        verbose=False,
-        logger=logger,
-        adabelief=hyper_params.adabelief,
-        dynamic_range_psnr=problem == "CT",
-        sigma_range=sigma_range,
-        sigma_val=sigma_val,
-        stages=stages,
-        lower_lr_from=None if is3d else int(stage_ends[1]),
-        val_every_iterations=RECIPE["val_every_epochs"] * per_epoch,
-        wandb_run=run,
-        channels_last=True,
-        savestr=bilevel_prefix,
-        resume=inp.resume,
-    )
-else:
-    # Define patch parameters for data augmentation
-    regularizer, loss_train, loss_val, psnr_train, psnr_val, _, _, _ = (
-        bilevel_training_maid(
-            regularizer,
-            physics,
-            data_fidelity,
-            lmbd,
-            train_set_MAID,
-            PATCH_SIZE=64,
-            STRIDE=64,
-            SUBSET=hyper_params.subset,
-            val_dataloader=val_dataloader,
-            epochs=hyper_params.epochs_maid,
-            lower_level_step_size=1e-1,
-            lower_level_max_iter=1500,
-            lower_level_tol_train=hyper_params.eps,
-            lower_level_tol_val=1e-4,
-            CG_tol=hyper_params.eps,
-            lr=hyper_params.alpha,
-            lr_decay=0.5,
-            device=device,
-            precondition=True,  # Use preconditioned upper-level optimization (AdaGrad)
-            verbose=True,
-            logger=logger,
-            validation_epochs=20,
-        )
-    )
+run = wandb_min.open_run(wandb_config, inp.wandb, name=f"{regularizer_name}{suffix}",
+                         project="learnedreg-tdv3d" if is3d else "learnedreg-tdv2d")
+regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
+    regularizer,
+    physics,
+    data_fidelity,
+    lmbd,
+    train_dataloader,
+    val_dataloader,
+    mode=hypergradient_computation,
+    lower_level_step_size=1e-1,
+    lower_level_max_iter=1500,
+    lower_level_tol_val=1e-4,
+    lr=hyper_params.lr,
+    reg=hyper_params.jacobian_regularization,
+    reg_batch=2 if is3d else None,  # 3D: the batch of 8 cubes does not fit in 16 GB at once
+    reg_para=hyper_params.jacobian_regularization_parameter,
+    device=device,
+    verbose=False,
+    logger=logger,
+    adabelief=hyper_params.adabelief,
+    sigma_range=sigma_range,
+    sigma_val=sigma_val,
+    stages=stages,
+    lower_lr_from=None if is3d else int(stage_ends[1]),
+    val_every_iterations=RECIPE["val_every_epochs"] * per_epoch,
+    wandb_run=run,
+    channels_last=True,
+    savestr=bilevel_prefix,
+    resume=inp.resume,
+)
 
 torch.save(regularizer.state_dict(), bilevel_prefix + ".pt")
 wandb_min.close(run)

@@ -4,16 +4,15 @@
 
 Es el protocolo de `../tdv/wTDV_QSM_torch_3d.py` con k denoisers (k = 3, su pseudo-3D; k = 1, la
 red 3D sobre el volumen entero): z_i = M·D_i(alpha·M·(chi + s_i))/alpha, con `alpha` llevando la
-std de χ₀ en la máscara a `target_std`. `estabilidad` mide (T/S)·lambda_max(hess_R(x)). El porqué,
-en docs/porque-del-codigo.md, «## ddr/qsm3d.py».
+std de χ₀ en la máscara a `target_std`. El porqué, en Training-TDV,
+docs/porque-del-codigo.md, «## ddr/qsm3d.py».
 """
 
 from __future__ import annotations
 
-import contextlib
 import math
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,24 +20,6 @@ import numpy as np
 import scipy.io
 import torch
 from scipy import ndimage, signal
-
-from .data3d import _recorte_centrado
-
-__all__ = [
-    "MU", "MU2", "TARGET_STD", "MAX_ITER", "TOL", "CORTE",
-    "DATOS_MODELOS", "FASE_POR_PPM_COSMOS", "FASE_POR_PPM_SIM2", "MU3",
-    "ITERS_ESTABILIDAD", "SEMILLA_ESTABILIDAD", "UMBRAL_ESTABILIDAD", "LADO_ESTABILIDAD",
-    "prepara_datos",
-    "carga_cosmos",
-    "nrmse_pct",
-    "admm_wtdv",
-    "denoiser_3d",
-    "punto_qsm3d",
-    "estabilidad",
-    "cortes_centrales",
-    "lamina_qsm",
-    "lamina_denoising",
-]
 
 Denoiser = Callable[[torch.Tensor], torch.Tensor]
 
@@ -76,22 +57,6 @@ FRACCION_MEDIA = 0.05        # :39, fracción de la media en el cerebro
 ITER_CIERRE = 2              # :42
 SIGMA_SUAVIZADO = 1.0        # :45, gaussiana sobre la máscara binaria,
 UMBRAL_SUAVIZADO = 0.5       # :45, umbralizada otra vez
-
-# --- ESTABILIDAD (docs/porque-del-codigo.md, ESTABILIDAD de ddr/qsm3d.py) --------------------
-ITERS_ESTABILIDAD = 40       # productos Hessiano-vector de la iteración de potencia
-SEMILLA_ESTABILIDAD = 11
-UMBRAL_ESTABILIDAD = 2.0     # |1 − (T/S)·lambda| < 1 sólo si 0 < (T/S)·lambda < 2
-LADO_ESTABILIDAD = 96
-
-# --- LÁMINAS ---------------------------------------------------------------------------------
-RANGO_QSM = (-0.1, 0.1)      # ppm, el de wTDV_QSM_torch_3d.py:222
-RANGO_DENOISING = (0.0, 1.0)
-AMPLIACION_ERROR = 5.0       # el ruido de sigma 25/255 queda en medio rango
-# Un ángulo por corte, en la convención de `_gira`: los tres cortes, derechos.
-ORIENTACION_COSMOS = (-90, -90, 90)  # los de wTDV_QSM_torch_3d.py:222
-ORIENTACION_T1 = (-90, -90, -90)
-SEPARACION = 2               # píxeles blancos entre cortes y entre filas
-
 
 # --- DATOS -----------------------------------------------------------------------------------
 
@@ -428,174 +393,3 @@ def admm_wtdv(denoisers: Sequence[Denoiser], datos: dict[str, np.ndarray], *, mu
         "datos_modelo": datos_modelo, "fase_por_ppm": escala,
         "segundos": time.perf_counter() - t0,
     }
-
-
-def denoiser_3d(modelo: torch.nn.Module, *, autocast_dtype: torch.dtype | None = None) -> Denoiser:
-    """`VNet3D` sobre el volumen entero, sin grad: v `[Z, Y, X]` -> x_S, en el device de v."""
-    def denoiser(v: torch.Tensor) -> torch.Tensor:
-        x = v.to(torch.float32)[None, None]
-        with torch.no_grad(), torch.autocast(v.device.type, dtype=autocast_dtype,
-                                             enabled=autocast_dtype is not None):
-            # `clone`: x_S es una vista que mantendría vivos los S+1 estados.
-            return modelo(x, x)[-1].float()[0, 0].clone()
-    return denoiser
-
-
-# --- ESTABILIDAD -----------------------------------------------------------------------------
-
-def punto_qsm3d(datos: dict[str, np.ndarray], lado: int = LADO_ESTABILIDAD, *,
-                device: str | torch.device = "cpu", mu: float = MU, mu2: float = MU2,
-                target_std: float = TARGET_STD) -> np.ndarray:
-    """La entrada del primer denoiser de `admm_wtdv` con k = 1, alpha·M·chi_0, recortada a un cubo
-    `lado`^3 centrado en la máscara. Sale de correr el ADMM una iteración, así que es la del ADMM
-    por construcción."""
-    forma = datos["mascara"].shape
-    if not 1 <= lado <= min(forma):
-        raise ValueError(f"lado {lado}: tiene que estar entre 1 y {min(forma)}, el menor eje de "
-                         f"{forma}")
-    entradas: list[torch.Tensor] = []
-
-    def guarda(v: torch.Tensor) -> torch.Tensor:
-        entradas.append(v.clone())
-        return v
-
-    admm_wtdv([guarda], datos, mu=mu, mu2=mu2, target_std=target_std, max_iter=1, device=device)
-    if not entradas:
-        raise ValueError("el ADMM no llegó al primer denoiser: chi_0 no es finito")
-    v = entradas[0].cpu().numpy()
-    return np.ascontiguousarray(v[_recorte_centrado(datos["mascara"], lado)])
-
-
-@contextlib.contextmanager
-def _sin_tf32(activo: bool) -> Iterator[None]:
-    """Convoluciones y matmul en float32 IEEE (sin TF32) mientras dura; los flags se restauran."""
-    if not activo:
-        yield
-        return
-    conv, matmul = torch.backends.cudnn.conv, torch.backends.cuda.matmul
-    previos = (conv.fp32_precision, matmul.fp32_precision)
-    conv.fp32_precision = matmul.fp32_precision = "ieee"
-    try:
-        yield
-    finally:
-        conv.fp32_precision, matmul.fp32_precision = previos
-
-
-def estabilidad(modelo: torch.nn.Module, x: torch.Tensor | np.ndarray, *,
-                iters: int = ITERS_ESTABILIDAD,
-                semilla: int = SEMILLA_ESTABILIDAD) -> dict[str, float | int]:
-    """lambda_max(hess_R(x)) por iteración de potencia, y el número del paso (T/S)·lambda_max.
-
-    `x` es `[D, H, W]` o `[B, C, D, H, W]`. Hessiano-vector exacto, sin autocast ni TF32, sin
-    tocar el generador global. lambda_max es el módulo del autovalor dominante; `rayleigh` da el
-    signo.
-    """
-    t0 = time.perf_counter()
-    R = modelo.R
-    peso = next(R.parameters())
-    x = torch.as_tensor(x)
-    if x.ndim == 3:
-        x = x[None, None]
-    x = x.detach().to(device=peso.device, dtype=peso.dtype).requires_grad_(True)
-    # De la clase: `torch.compile` reemplaza el de la instancia, que correría en bf16.
-    grad_R = type(R).grad.__get__(R)
-    generador = torch.Generator(device="cpu").manual_seed(semilla)
-    v = torch.randn(x.shape, generator=generador, dtype=torch.float64)
-    v = (v / v.norm()).to(device=x.device, dtype=x.dtype)
-
-    lam, previo, rayleigh, hechas = math.nan, math.nan, math.nan, 0
-    with (_sin_tf32(x.device.type == "cuda"), torch.enable_grad(),
-          torch.autocast(x.device.type, enabled=False)):
-        g = grad_R(x)
-        for i in range(iters):
-            (Hv,) = torch.autograd.grad(g, x, grad_outputs=v, retain_graph=i < iters - 1)
-            hechas += 1
-            # En float64: sumas de ~10^6 productos.
-            rayleigh = float((v.double() * Hv.double()).sum())
-            previo, lam = lam, float(Hv.double().norm())
-            if not (math.isfinite(lam) and lam > 0):
-                break
-            v = Hv / lam
-    T = modelo.T.item()
-    cambio = abs(lam - previo) / lam if lam > 0 else math.nan
-    return {"lambda_max": lam, "rayleigh": rayleigh, "paso": T / modelo.S * lam, "T": T,
-            "S": modelo.S, "iteraciones": hechas, "cambio_relativo": cambio,
-            "segundos": time.perf_counter() - t0}
-
-
-# --- LÁMINAS ---------------------------------------------------------------------------------
-
-def _gira(corte: np.ndarray, angulo: int) -> np.ndarray:
-    """`rotation_by_permutarion` de `../tdv/ddr/utils.py:9`: -90 es `np.rot90`, 90 traspone."""
-    if angulo == 0:
-        return corte
-    if angulo == 90:
-        return corte.T
-    if angulo == -90:
-        return corte.T[::-1, :]
-    # Su rama de 180 descarta una columna: no se copia.
-    raise ValueError(f"ángulo {angulo}: sólo 0, 90 y -90")
-
-
-def _a_uint8(im: np.ndarray, rango: tuple[float, float]) -> np.ndarray:
-    """`im` a uint8, con `rango` en 0..255 y lo de afuera saturado."""
-    lo, hi = rango
-    return np.round(np.clip((im - lo) / (hi - lo), 0.0, 1.0) * 255).astype(np.uint8)
-
-
-def _junta(piezas: list[np.ndarray], eje: int) -> np.ndarray:
-    """Pega `piezas` a lo largo de `eje` con SEPARACION blanca; el otro eje se rellena en negro."""
-    otro = 1 - eje
-    largo = max(p.shape[otro] for p in piezas)
-    salida = []
-    for i, p in enumerate(piezas):
-        relleno = [(0, 0), (0, 0)]
-        relleno[otro] = (0, largo - p.shape[otro])
-        salida.append(np.pad(p, relleno))
-        if i < len(piezas) - 1:
-            forma = [0, 0]
-            forma[eje], forma[otro] = SEPARACION, largo
-            salida.append(np.full(forma, 255, dtype=np.uint8))
-    return np.concatenate(salida, axis=eje)
-
-
-def _volumen(v: Any) -> np.ndarray:
-    """Un tensor o un arreglo como volumen float32 `[D, H, W]`, sin los ejes de tamaño 1."""
-    if isinstance(v, torch.Tensor):
-        # `.float()`: numpy no tiene bf16.
-        v = v.detach().float().cpu()
-    a = np.asarray(v, dtype=np.float32).squeeze()
-    if a.ndim != 3:
-        raise ValueError(f"se esperaba un volumen [D, H, W], llegó {a.shape}")
-    return a
-
-
-def cortes_centrales(vol: Any, rango: tuple[float, float],
-                     orientacion: tuple[int, int, int] = ORIENTACION_COSMOS) -> np.ndarray:
-    """Los tres cortes centrales de `vol` lado a lado, en uint8, como `imshow_3d` de `../tdv`."""
-    vol = _volumen(vol)
-    D, H, W = vol.shape
-    cortes = (vol[D // 2], vol[:, H // 2], vol[:, :, W // 2])
-    return _junta([_a_uint8(_gira(c, a), rango) for c, a in zip(cortes, orientacion)], eje=1)
-
-
-def lamina_qsm(chi: Any, gt: Any, mascara: Any, rango: tuple[float, float] = RANGO_QSM,
-               orientacion: tuple[int, int, int] = ORIENTACION_COSMOS,
-               chi0: Any = None) -> np.ndarray:
-    """Filas GT | χ₀ (con `chi0`) | reconstrucción | error, en `mascara` y en el mismo `rango`."""
-    chi, gt = _volumen(chi), _volumen(gt)
-    m = _volumen(mascara) > 0
-    previas = (gt * m,) if chi0 is None else (gt * m, _volumen(chi0) * m)
-    filas = (*previas, chi * m, (chi - gt) * m)
-    return _junta([cortes_centrales(f, rango, orientacion) for f in filas], eje=0)
-
-
-def lamina_denoising(limpia: Any, ruidosa: Any, salida: Any,
-                     rango: tuple[float, float] = RANGO_DENOISING,
-                     ampliacion: float = AMPLIACION_ERROR,
-                     orientacion: tuple[int, int, int] = ORIENTACION_T1) -> np.ndarray:
-    """Filas limpia | ruidosa | salida | ampliacion·|salida − limpia|, todas en `rango`."""
-    limpia, ruidosa, salida = _volumen(limpia), _volumen(ruidosa), _volumen(salida)
-    error = rango[0] + ampliacion * np.abs(salida - limpia)
-    return _junta([cortes_centrales(f, rango, orientacion)
-                   for f in (limpia, ruidosa, salida, error)], eje=0)

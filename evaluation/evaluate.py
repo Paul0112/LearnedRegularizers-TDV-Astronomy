@@ -1,6 +1,6 @@
 """
 This file provides a unified evaluation routine of a learned regularizer on some dataset by solving the 
-variational problem with nonmonotonic accelerated (proximal) gradient descent or Adam and reporting the 
+variational problem with nonmonotonic accelerated (proximal) gradient descent and reporting the 
 mean PSNR (and some other stats).
 The input arguments of the evaluate functions are specified as comments in the function header.
 """
@@ -8,7 +8,6 @@ The input arguments of the evaluate functions are specified as comments in the f
 import numpy as np
 from torch.utils.data import DataLoader
 from .nmAPG import reconstruct_nmAPG
-from .adam import reconstruct_adam
 import torch
 from deepinv.loss.metric import PSNR
 from tqdm import tqdm
@@ -25,10 +24,9 @@ def evaluate(
     dataset,  # torch dataset object defining the used dataset on which we evaluate the regularizer
     regularizer,  # used regularizer
     lmbd,  # regularization parameter
-    step_size,  # initial step size of the nmAPG (or Adam)
-    max_iter,  # maximum number of iterations in the nmAPG (or Adam)
-    tol,  # tolerance used in the stopping criterion of the nmAPG (or Adam)
-    adam=False,  # set to True for using Adam instead of nmAPG
+    step_size,  # initial step size of the nmAPG
+    max_iter,  # maximum number of iterations in the nmAPG
+    tol,  # tolerance used in the stopping criterion of the nmAPG
     only_first=False,  # set to True for only evaluating the first image
     adaptive_range=False,  # set to True to use a PSNR where the range is choosen adaptively (commenly used for CT)
     device="cuda" if torch.cuda.is_available() else "cpu",  # device
@@ -62,33 +60,18 @@ def evaluate(
         y = physics(x)
 
         t_start = time.time()
-        if adam:
-            recon, stats = reconstruct_adam(
-                y,
-                physics,
-                data_fidelity,
-                regularizer,
-                lmbd,
-                step_size,
-                max_iter,
-                tol,
-                verbose=verbose,
-                return_stats=True,
-            )
-            stats["L"] = torch.tensor(0.0, dtype=torch.float, device=device)
-        else:
-            recon, stats = reconstruct_nmAPG(
-                y,
-                physics,
-                data_fidelity,
-                regularizer,
-                lmbd,
-                step_size,
-                max_iter,
-                tol,
-                return_stats=True,
-                verbose=False,
-            )
+        recon, stats = reconstruct_nmAPG(
+            y,
+            physics,
+            data_fidelity,
+            regularizer,
+            lmbd,
+            step_size,
+            max_iter,
+            tol,
+            return_stats=True,
+            verbose=False,
+        )
         t_end = time.time()
         times.append(t_end - t_start)
         iters.append(stats["steps"])
@@ -121,10 +104,9 @@ def evaluate(
     mean_iters = np.mean(iters)
     print_iters = "Mean iterations over the test set: {0:.2f}".format(mean_iters)
     print(print_iters)
-    if not adam:
-        mean_Lip = np.mean(Lip)
-        print_Lip = "Mean L over the test set: {0:.2f}".format(mean_Lip)
-        print(print_Lip)
+    mean_Lip = np.mean(Lip)
+    print_Lip = "Mean L over the test set: {0:.2f}".format(mean_Lip)
+    print(print_Lip)
     mean_time = np.mean(times)
     print_time = "Mean reconstruction time over the test set: {0:.2f} seconds".format(
         mean_time
@@ -134,8 +116,7 @@ def evaluate(
     if logger is not None:
         logger.info(print_psnr)
         logger.info(print_iters)
-        if not adam:
-            logger.info(print_Lip)
+        logger.info(print_Lip)
         logger.info(print_time)
 
     return mean_psnr, x_out, y_out, recon_out
