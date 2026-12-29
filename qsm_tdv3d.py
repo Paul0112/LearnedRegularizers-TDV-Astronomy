@@ -1,6 +1,6 @@
 """ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro
-+ 16 vóxeles). Igual a qsm_tdv2d.py salvo eso: el mismo ADMM rápido (2 pasos de nmAPG, un intento por búsqueda,
-bf16, μ₂ por mu2_rule). α sale de la red (qsm_tdv2d.NETWORKS) y μ, de la fase del sujeto (mu_from_phase).
++ 16 vóxeles). Igual a qsm_tdv2d.py salvo eso y los pasos de nmAPG por vuelta (TOPE): el mismo ADMM rápido (un
+intento por búsqueda, bf16, μ₂ por mu2_rule). α sale de la red (qsm_tdv2d.NETWORKS) y μ, de la fase del sujeto (mu_from_phase).
 
     CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --weights RED_3D.pt --subject cosmos
 """
@@ -26,6 +26,9 @@ MARGEN = 16
 # λ multiplica R y μ se divide por λ: el producto es el de la fórmula, pero el reparto importa (COSMOS, época 25, α 1.73,
 # casi el mismo producto: 29.13 % / 0.821 con 0.125 y 31.70 % / 0.799 con 1)
 LAM = 0.125
+# Pasos de nmAPG por vuelta. Con 2 tarda casi el doble y no mejora: época 25, COSMOS (α 2.45, 120 vueltas) 29.26 / 0.819
+# contra 29.15 / 0.820 con 1; Sim2 (α 1.73) 36.97 / 0.795 contra 36.18 / 0.793. En 2D 1 empeora
+TOPE = 1
 # Una línea JSON por reconstrucción, junto a las del 2D; la χ va a qsm_tdv2d.CHI_DIR
 SALIDA = qsm_tdv2d.RESULTS / "qsm_3d.jsonl"
 PESOS = "weights/bilevel_Denoising3D/TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_seed0_r2_ep25.pt"
@@ -92,8 +95,7 @@ def evaluador(is3d, sigma):
     alpha, lam = (qsm_tdv2d.OTHER_3D[0], LAM) if is3d else (qsm_tdv2d.OTHER_2D[0], 1.0)
     sujetos = {s: qsm_tdv2d.load_subject(s) for s in qsm_tdv2d.FASE}
     mu = {s: qsm_tdv2d.mu_from_phase(d, True, alpha, sigma) / lam for s, d in sujetos.items()}
-    # En 3D basta un paso (COSMOS, época 25: 29.15 / 0.820 contra 29.26 / 0.819 con 2) y tarda casi la mitad; en 2D empeora
-    tope = 1 if is3d else qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
+    tope = TOPE if is3d else qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
 
     def evalua(red):
         device, entrenando, peso = red.alpha.device, red.training, red.alpha.detach().clone()
@@ -154,7 +156,7 @@ if __name__ == "__main__":
     p.add_argument("--mu", type=float, default=None, help="por defecto, desde la fase del sujeto")
     p.add_argument("--lam", type=float, default=LAM, help="multiplica R")
     p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER)
-    p.add_argument("--tope", type=int, default=qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"], help="pasos de nmAPG por vuelta")
+    p.add_argument("--tope", type=int, default=TOPE, help="pasos de nmAPG por vuelta")
     p.add_argument("--output", type=Path, default=SALIDA)
     a = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"

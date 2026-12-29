@@ -43,16 +43,17 @@ def test_network_as_trained():
 
 
 def test_options_reach_the_admm():
-    # --alpha and --mu are the ADMM's and --lam multiplies R
+    # --alpha and --mu are the ADMM's and --lam multiplies R; without --tope, one step of nmAPG per iteration
     r = np.random.default_rng(0)
     chi = r.normal(0, 0.03, (12, 12, 12)).astype(np.float32)
     datos = qsm3d.prepara_datos(chi, np.full(chi.shape, 0.3), r.uniform(0.5, 1.5, chi.shape), chi,
                                 np.ones(chi.shape, bool))
     x = torch.rand(1, 1, 8, 8, 8, generator=torch.Generator().manual_seed(0))
-    seen, runs, admm = [], [], qsm3d.admm_wtdv
+    seen, steps, runs, admm = [], [], [], qsm3d.admm_wtdv
 
-    def solve(y, physics, data_fidelity, regularizer, *a, **k):
+    def solve(y, physics, data_fidelity, regularizer, lamda, step_size, max_iter, *a, **k):
         seen.append(regularizer)
+        steps.append(max_iter)
         return identity(y)
 
     changes = [(tdv.nmAPG, "reconstruct_nmAPG", solve), (qsm_tdv2d, "load_subject", lambda s: datos),
@@ -74,6 +75,7 @@ def test_options_reach_the_admm():
                 setattr(o, n, f)
     assert abs(runs[-1]["alpha"] / 2.45 - 1) < 1e-4 and runs[-1]["mu"] == 0.02 and len(row["trayectoria"]) == 3
     assert np.array_equal(saved, runs[-1]["chi"])
+    assert set(steps) == {1}, steps
     with torch.no_grad():
         assert abs((seen[0].g(x) / q3.carga_red(W, "cpu").g(x)).item() / 0.5 - 1) < 1e-4
 
