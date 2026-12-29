@@ -20,6 +20,8 @@ La línea base (TV y cada red) está en la tabla «Resultados» de `readme.md`.
 | α = 1, o α por el rango de χ₀ | COSMOS y Sim2 · 2D | α = 1 cuesta 12–14 puntos en COSMOS; por el rango, 36.20 / 0.779 y 38.48 / 0.811 | μ no compensa a α |
 | α y fuerza de la 2D en la red 3D | COSMOS · no lineal · 3D | 36.46 / 0.749 | cada red tiene sus constantes |
 | Más vueltas o más fuerza | COSMOS · no lineal · 3D | a 300 vueltas, 29.55 / 0.815 (a 120, 29.26 / 0.819); con el doble y el cuádruple de fuerza, 30.88 / 0.807 y 33.67 / 0.778 | — |
+| α 3.46 fijo y μ̃ desde la fase, sin referencia (`--mu_phase`) | COSMOS / Sim2 · no lineal · 2D | red de los autores: 26.81 / 0.828 y 30.70 / 0.859. Red ciega: 27.69 / 0.818 y 32.85 / 0.826, contra 27.26 / 0.835 y 32.92 / 0.846 de buscar α con la referencia; 4 veces más rápida. Queda apagada | sus constantes son de la red de los autores |
+| Cortar el lineal tras 2 subidas del NRMSE | Sim2 · lineal · 2D de los autores | 40.00 / 0.803 al cortar en la vuelta 12, 40.08 / 0.852 en la 100 | es un transitorio, no una divergencia |
 | In vivo | challenge 2016 · no lineal · 2D de los autores | el ADMM mejora y después empeora con cualquier μ | la forma del error del dato, no el prior; abierto |
 
-El ADMM rápido no está probado in vivo. En Sim2 lineal, donde el ADMM ya falla (NRMSE ≈ 40 %), da 40.00 / 0.803 contra 39.91 / 0.819 del anterior.
+El ADMM rápido no está probado in vivo.
