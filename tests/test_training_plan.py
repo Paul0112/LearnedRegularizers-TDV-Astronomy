@@ -9,6 +9,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import qsm_tdv3d
 import tdv.bilevel_training
 import tdv.datasets
 import tdv.ldm3d
@@ -26,7 +27,8 @@ def calls_of(problem):
     data = torch.utils.data.TensorDataset(torch.zeros(400, 1))
     changes = [(score_training, "score_training_iterations", fake), (tdv.bilevel_training, "bilevel_training", fake),
                (tdv.datasets, "get_dataset", lambda *a, **k: data), (tdv.ldm3d, "get_ldm3d_train", lambda *a, **k: data),
-               (tdv.ldm3d, "get_ldm3d_val", lambda *a, **k: data)]
+               (tdv.ldm3d, "get_ldm3d_val", lambda *a, **k: data),
+               (qsm_tdv3d, "evaluador", lambda is3d, sigma: (is3d, sigma))]
     before, argv, cwd = [(o, n, getattr(o, n)) for o, n, _ in changes], sys.argv, os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         try:
@@ -43,23 +45,26 @@ def calls_of(problem):
     return calls
 
 
-def check(problem, stages, lower_lr_from):
+def check(problem, stages, lower_lr_from, qsm_every):
     tweedie, fitting, bilevel = calls_of(problem)
     assert tweedie["args"][2] == 50000 and (tweedie["lr"], tweedie["lr_end"]) == (5e-4, 1e-4)
     assert (fitting["mode"], fitting["epochs"], fitting["lr"]) == ("IFT", 5, 0.005)
     assert bilevel["stages"] == stages, bilevel["stages"]
     assert bilevel["lower_lr_from"] == lower_lr_from and bilevel["lr"] == 1e-4 and bilevel["mode"] == "JFB"
     assert bilevel["val_every_iterations"] == 25 * 45
+    is3d, sigma = bilevel["evaluate_qsm"]
+    assert is3d == (problem == "Denoising3D") and abs(sigma - 700 ** 0.5 / 255) < 1e-9, sigma  # as in NETWORKS
+    assert bilevel["qsm_every_epochs"] == qsm_every and "evaluate_qsm" not in fitting
 
 
 def test_plan_2d():
     # 100 + 200 + 20 epochs; the lr decays over the last 20
-    check("Denoising", [(4500, 1e-3, True), (13500, 1e-3, False), (14400, 1e-4, False)], 13500)
+    check("Denoising", [(4500, 1e-3, True), (13500, 1e-3, False), (14400, 1e-4, False)], 13500, 25)
 
 
 def test_plan_3d():
     # author, 29-12: 25 epochs in bf16 + 25 in TF32 with the lr decaying over them; no third stage
-    check("Denoising3D", [(1125, 1e-3, True), (2250, 1e-3, False)], 1125)
+    check("Denoising3D", [(1125, 1e-3, True), (2250, 1e-3, False)], 1125, 1)
 
 
 if __name__ == "__main__":

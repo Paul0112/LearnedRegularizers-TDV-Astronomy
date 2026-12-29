@@ -73,6 +73,10 @@ def bilevel_training(
     # with val_every_iterations and savestr, every validation leaves in savestr + "_state.pt" (the last one only)
     # what is needed to go on from there; True: go on from that file. The validation must fall at an end of epoch
     resume=False,
+    # regularizer -> dict of QSM metrics (qsm_tdv3d.evaluador), at the start and every qsm_every_epochs epochs. It only
+    # reports: the best network is still chosen by PSNR. With savestr, the weights of each evaluation are kept
+    evaluate_qsm=None,
+    qsm_every_epochs=1,
 ):
     max_iterations = None
     if stages is not None:
@@ -272,6 +276,20 @@ def bilevel_training(
         torch.save(state, savestr + "_state.tmp")
         os.replace(savestr + "_state.tmp", savestr + "_state.pt")  # a cut while writing leaves the previous one
 
+    def report_qsm(epoch, it):
+        t0 = time.time()
+        metrics = evaluate_qsm(regularizer)
+        msg = f"[Epoch {epoch+1}] QSM: " + ", ".join(f"{k.removeprefix('qsm/')} {v:.4g}" for k, v in metrics.items())
+        msg += f", it {it}, {time.time() - t0:.0f} s"
+        print(msg, flush=True)
+        if logger is not None:
+            logger.info(msg)
+        wandb_min.log(wandb_run, metrics, it)
+        if savestr is not None:
+            torch.save(regularizer.state_dict(), f"{savestr}_it{it}.pt")
+
+    if evaluate_qsm is not None and not resume:
+        report_qsm(-1, 0)  # the starting point, before the long validation
     if resume:
         state = torch.load(savestr + "_state.pt", map_location="cpu")
         it = last_val_it = state["it"]
@@ -483,7 +501,8 @@ def bilevel_training(
         # ---- Validation ----
         if val_every_iterations is None and (epoch + 1) % validation_epochs == 0:
             validate(epoch, it)
-
+        if evaluate_qsm is not None and (epoch + 1) % qsm_every_epochs == 0:
+            report_qsm(epoch, it)
 
     if val_every_iterations is not None and last_val_it != it:
         validate_isolated(epochs - 1, it)

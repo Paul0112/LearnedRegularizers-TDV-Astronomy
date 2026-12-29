@@ -86,6 +86,34 @@ def corre(den, datos, sujeto, alpha, mu, iters, device, al_iterar=None):
                            subidas_para_cortar=None, al_iterar=al_iterar, **extra)
 
 
+def evaluador(is3d, sigma):
+    """Para training_bilevel.py: devuelve red -> NRMSE y XSIM en COSMOS y Sim2 con el ADMM no lineal de siempre. α y μ
+    no cambian entre épocas (sigma: el ruido de entrenamiento, media cuadrática), así que sólo cambia la red."""
+    alpha, lam = (qsm_tdv2d.OTHER_3D[0], LAM) if is3d else (qsm_tdv2d.OTHER_2D[0], 1.0)
+    sujetos = {s: qsm_tdv2d.load_subject(s) for s in qsm_tdv2d.FASE}
+    mu = {s: qsm_tdv2d.mu_from_phase(d, True, alpha, sigma) / lam for s, d in sujetos.items()}
+    tope = qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
+
+    def evalua(red):
+        device, entrenando, peso = red.alpha.device, red.training, red.alpha.detach().clone()
+        red.eval()
+        red.alpha.data += math.log(lam)  # como en el ADMM 3D; al final vuelve el valor exacto
+        torch.cuda.empty_cache()  # sin GPU no hace nada
+        fila = {}
+        for s, datos in sujetos.items():
+            den = (denoiser_3d(red, tope, qsm_tdv2d.NMAPG_TOL, []) if is3d else
+                   qsm_tdv2d.variational_denoiser(red, tope, qsm_tdv2d.NMAPG_TOL, []))
+            r = corre(den, datos, s, alpha, mu[s], qsm_tdv2d.ADMM_ITER, device)
+            fila[f"qsm/nrmse_{s}"] = float(r["nrmse_final"])
+            fila[f"qsm/nrmse_min_{s}"] = float(r["nrmse_min"])  # el mejor del camino: si es menor, el ADMM derivó
+            fila[f"qsm/xsim_{s}"] = float(qsm3d.metricas_chi(r["chi"], datos)["xsim"])
+        red.alpha.data.copy_(peso)
+        red.train(entrenando)
+        torch.cuda.empty_cache()
+        return fila
+    return evalua
+
+
 def corre_sujeto(a, red, sujeto, device):
     datos = qsm_tdv2d.load_subject(sujeto)
     alpha, mu = alpha_y_mu(a.weights, sujeto, a.alpha, a.mu, a.lam, datos)

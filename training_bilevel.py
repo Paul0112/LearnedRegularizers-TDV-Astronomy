@@ -8,6 +8,7 @@ it trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D networ
 import subprocess
 
 import torch
+import qsm_tdv3d
 from tdv import score_training, wandb_min
 from tdv.bilevel_training import bilevel_training
 from tdv.datasets import get_dataset
@@ -66,6 +67,10 @@ TRAINING_PLAN = dict(
     stages=((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False)),
     stages_3d=((25, 1e-3, True), (25, 1e-3, False)),  # no third stage: past epoch 25 the QSM got worse (contexto.md)
     val_every_epochs=25,  # bilevel validation (and at the end); the best one is kept
+    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~7 min, about one epoch (the PSNR validation
+    # takes over an hour). 2D: an epoch lasts under a minute, so only with each validation
+    qsm_every_epochs=25,
+    qsm_every_epochs_3d=1,
 )
 
 parser = argparse.ArgumentParser(description="Choosing evaluation setting")
@@ -190,6 +195,9 @@ wandb_config = {**vars(inp), **{f"plan/{k}": v for k, v in TRAINING_PLAN.items()
 logger.info(f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_parameter_fitting}, lmbd: {lmbd}")
 
 physics, data_fidelity = get_operator(problem, device)
+# before any training: without the QSM data it fails here. The noise: the root mean square of sigma
+sigma_rms = ((sigma_range[0] ** 2 + sigma_range[0] * sigma_range[1] + sigma_range[1] ** 2) / 3) ** 0.5 if blind else 25.5 / 255
+evaluate_qsm = None if inp.only_pretrain else qsm_tdv3d.evaluador(is3d, sigma_rms)
 
 rotation_flip_transform = Compose(
     [
@@ -357,6 +365,8 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     channels_last=True,
     savestr=bilevel_prefix,
     resume=inp.resume,
+    evaluate_qsm=evaluate_qsm,
+    qsm_every_epochs=TRAINING_PLAN["qsm_every_epochs_3d" if is3d else "qsm_every_epochs"],
 )
 
 torch.save(regularizer.state_dict(), bilevel_prefix + ".pt")

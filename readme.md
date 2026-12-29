@@ -95,7 +95,7 @@ BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás
 |---|---|
 | `ldm100k3d/` | entrenamiento 3D: volúmenes T1 y máscaras de cerebro |
 | `qsm_cosmos/`, `qsm_sim2_me/` | sujetos simulados COSMOS y Sim2 del ADMM |
-| `shi2022/`, `qsm_challenge2016/` | susceptibilidad in vivo: 8 sujetos y 1; se cargan desde Python, `qsm_tdv2d.py` y `qsm_tdv3d.py` no los usan todavía |
+| `shi2022/` | susceptibilidad in vivo: 8 sujetos; se cargan desde Python, `qsm_tdv2d.py` y `qsm_tdv3d.py` no los usan todavía |
 
 ## Entrenar
 
@@ -122,6 +122,9 @@ No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D inc
 - `--sigma_min 10 --sigma_max 40`: ruido ciego, σ uniforme por muestra (sobre 255); `--noise fixed`: el ruido fijo de los autores.
 - `--border_fraction 0.3`: fracción de cubos de borde (3D).
 - `--load_pretrain True`, `--load_parameter_fitting True`: parten de una fase ya hecha.
+- **QSM durante el bilevel:** el ADMM no lineal corre en COSMOS y Sim2 al comenzar y después de cada época en 3D (cada 25 en 2D), con α y μ
+  fijos. NRMSE y XSIM van al log y a W&B (`qsm/…`), y los pesos de cada evaluación quedan en `weights/` (`…_it<paso>.pt`). Sólo informa:
+  la red final se sigue eligiendo por PSNR, que se valida cada 25 épocas. Usa `datasets/qsm_cosmos` y `datasets/qsm_sim2_me`.
 - `--resume True`: sigue un bilevel cortado desde su última validación.
 
 Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamientos en un servidor de dos GPU (suponen `.venv` y
