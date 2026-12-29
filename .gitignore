@@ -1,5 +1,5 @@
 #auxilary folders
-BSDS500/*
+BSDS500
 data/*
 scripts/model_ckpt/*
 results/*
@@ -165,3 +165,11 @@ doc/build/
 doc/node_modules/
 doc/public/
 doc/*.json
+wandb/
+
+# QSM reconstructions (large .npz, local) and run logs
+reconstrucciones_qsm/
+log_training_*.log
+entrenamiento_final/salida_*.log
+*.err
+entrenamiento_3d/*.log

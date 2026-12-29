@@ -34,6 +34,8 @@ from deepinv.optim.utils import GaussianMixtureModel
 from operators import get_operator, get_evaluation_setting
 from evaluation import evaluate
 from deepinv.utils.plotting import plot
+from priors.tdv.model import k1_norm_for
+from deepinv.physics import GaussianNoise
 import logging
 import datetime
 
@@ -53,6 +55,11 @@ parser.add_argument("--problem", type=str, default="Denoising")
 parser.add_argument("--regularizer_name", type=str, default="CRR")
 parser.add_argument("--only_first", type=bool, default=False)
 parser.add_argument("--save_results", type=bool, default=False)
+# --sigma (0-255): test noise, lmbd stays 1 (blind use); --weights: checkpoint to load. Without them:
+# the chapter's setting (the operator's noise). Our TDV checkpoints (training_bilevel.py) have K1 spectral_joint;
+# the authors' files (named ..._for_<problem>.pt) the chapter's per-filter l2.
+parser.add_argument("--sigma", type=float, default=None)
+parser.add_argument("--weights", type=str, default=None)
 inp = parser.parse_args()
 
 problem = inp.problem  # Denoising or CT
@@ -142,7 +149,7 @@ elif regularizer_name == "TDV":
         num_scales=3,
         zero_mean=True,
     )
-    reg = TDV(**config).to(device)
+    reg = TDV(**config, k1_norm=k1_norm_for(inp.weights, problem)).to(device)
 elif regularizer_name == "LSR":
     reg = LSR(
         nc=[32, 64, 128, 256], pretrained_denoiser=False, alpha=1.0, sigma=3e-2
@@ -188,7 +195,9 @@ else:
     raise ValueError("Unknown model!")
 
 
-if evaluation_mode == "AR":
+if inp.weights is not None:
+    weights = torch.load(inp.weights, map_location=device, weights_only=True)
+elif evaluation_mode == "AR":
     weights = torch.load(
         f"weights/adversarial_{problem}/{regularizer_name}_adversarial_for_{problem}_fitted.pt",
         map_location=device,
@@ -230,6 +239,9 @@ if not regularizer_name in ["EPLL", "PatchNR"]:
 
 # Define forward operator
 dataset, physics, data_fidelity = get_evaluation_setting(problem, device)
+if inp.sigma is not None:
+    assert problem == "Denoising", "--sigma is only defined for Denoising"
+    physics.noise_model = GaussianNoise(sigma=inp.sigma / 255)
 step_size = (
     1e-3 if regularizer_name in ["EPLL", "PatchNR"] else 1e-1
 )  # step size in the solver

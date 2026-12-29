@@ -68,7 +68,7 @@ def nmAPG(
     grad_old = grad.clone()
 
     # Main loop
-    for i in tqdm(range(max_iter)):
+    for i in tqdm(range(max_iter), disable=not verbose):
         assert not torch.any(
             torch.isnan(x)
         ), "Numerical errors! Some values became NaN!"
@@ -213,6 +213,7 @@ def reconstruct_nmAPG(
     detach_grads=True,  # detach the gradients after each iteration (shoud be set to True)
     verbose=False,  # set to True for some debug prints
     return_stats=False,  # return some statistics (like number of used iterations, estimated local Lipschitz constant etc) in addition to the reconstruction
+    bf16=False,  # run g and grad of the regularizer under bfloat16 autocast (outputs cast back to the dtype of x)
 ):
     """wrapper for nmAPG"""
 
@@ -222,21 +223,26 @@ def reconstruct_nmAPG(
     else:
         x = physics.A_dagger(y)
 
+    def under(fn, *args, **kw):
+        with torch.autocast(device_type=x.device.type, dtype=torch.bfloat16, enabled=bf16):
+            out = fn(*args, **kw)
+        return out.to(x.dtype) if torch.is_tensor(out) else tuple(o.to(x.dtype) for o in out)
+
     def energy(val, y_in, sigma_in):
         with torch.no_grad():
             if sigma_in is not None:
-                fun = data_fidelity(val, y_in, physics) + lamda * regularizer.g(val, sigma_in)
+                fun = data_fidelity(val, y_in, physics) + lamda * under(regularizer.g, val, sigma_in)
             else:
-                fun = data_fidelity(val, y_in, physics) + lamda * regularizer.g(val)
+                fun = data_fidelity(val, y_in, physics) + lamda * under(regularizer.g, val)
         if detach_grads:
             fun = fun.detach()
         return fun.reshape(-1)
 
     def energy_grad(val, y_in, sigma_in):
         if sigma_in is not None:
-            grad = data_fidelity.grad(val, y_in, physics) + lamda * regularizer.grad(val, sigma_in)
+            grad = data_fidelity.grad(val, y_in, physics) + lamda * under(regularizer.grad, val, sigma_in)
         else:
-            grad = data_fidelity.grad(val, y_in, physics) + lamda * regularizer.grad(val)
+            grad = data_fidelity.grad(val, y_in, physics) + lamda * under(regularizer.grad, val)
         if detach_grads:
             grad = grad.detach()
         return grad
@@ -248,9 +254,9 @@ def reconstruct_nmAPG(
 
         def energy_and_grad(val, y_in, sigma_in):
             if sigma_in is not None:
-                fun, grad = regularizer.grad(val, sigma_in, get_energy=True)
+                fun, grad = under(regularizer.grad, val, sigma_in, get_energy=True)
             else:
-                fun, grad = regularizer.grad(val, get_energy=True)
+                fun, grad = under(regularizer.grad, val, get_energy=True)
             fun = data_fidelity(val, y_in, physics) + lamda * fun
             grad = data_fidelity.grad(val, y_in, physics) + lamda * grad
             if detach_grads:

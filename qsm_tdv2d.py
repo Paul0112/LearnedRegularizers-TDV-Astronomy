@@ -1,0 +1,311 @@
+"""
+QSM with a 2D TDV regularizer of this repository as the prior of the plug-and-play ADMM of
+`ddr/qsm3d.py` (`admm_wtdv`, copied from Training-TDV), on the simulated subjects COSMOS and Sim2.
+
+The proximal step of the ADMM is the variational denoiser of the chapter, applied slice by slice
+along the third axis (the axial slices of Training-TDV's 2D priors) and solved with nmAPG:
+
+    z = argmin_x 1/2 ||x - v||^2 + R(x)      (lambda = 1, one problem per slice)
+
+where v = alpha * M * (chi + s) is the ADMM iterate brought to the regularizer's scale by
+alpha = target / std(chi_0 in the mask) (as in Training-TDV). nmAPG runs at tol 1e-2, warm-started
+from the previous ADMM iteration's minimizer of the same slice, with at most 10 steps in both data
+models (author, 23-12: without the cap the ADMM oscillates; the cause is unknown).
+
+Modes (default: search the target from --search_start, see `search`): --targets (grid),
+--alphas (grid of fixed alphas). Every point appends one JSON line to --output; points already there
+(same label, subject, data model, mu and nmAPG cap) are reused, so a run resumes where it stopped. The reported
+points (the search's best, every --targets/--alphas point) save chi*M to --save_chi as .npz.
+
+    CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv2d.py
+"""
+
+import argparse
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from deepinv.optim import L2
+from deepinv.physics import Denoising
+
+from ddr import qsm3d
+from evaluation.nmAPG import reconstruct_nmAPG
+from priors import TDV, ParameterLearningWrapper
+from priors.tdv.model import k1_norm_for
+
+# only the data: datasets/qsm_cosmos and datasets/qsm_sim2_me
+TRAINING_TDV = Path(os.environ.get("TRAINING_TDV", Path.home() / "Documents/Training-TDV"))
+
+# One mu for every subject and data model: mu = MU_TILDE * mean of the W^2 the ADMM uses over its
+# mask. For Sim2 linear the best mu measured against the ground truth is 0.0232 (mu~ ~ 0.022), from
+# Training-TDV's grid on the simulated Sim2.
+MU_TILDE = 0.008
+FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
+# ADMM iterations: linear stops after 2 consecutive NRMSE rises (Training-TDV's protocol, only to
+# compare networks); non-linear improves with every iteration, so it runs to the cap.
+ADMM_ITER = {"linear": 100, "nonlinear": 300}
+RISES = {"linear": 2, "nonlinear": 0}  # consecutive NRMSE rises that stop the ADMM (0: never)
+CROP_MARGIN = 16
+NMAPG_STEP = 1e-1
+NMAPG_TOL = 1e-2
+# nmAPG step cap per data model: 10 steps from the warm start in both (author, 23-12). Without it the
+# ADMM oscillates: COSMOS non-linear 28.18 % / 0.812 in 63 min against 26.92 % / 0.828 in 12 min with the
+# cap (DUDAS.md points 95-96, authors' network only). The cause is unknown (a non-convex prox is one
+# hypothesis).
+NMAPG_MAX_ITER = {"linear": 10, "nonlinear": 10}
+# Target search to +-1 % NRMSE: steps of sqrt(2) in the target, the vertex of a parabola in
+# log(target) only if it predicts > SEARCH_GAIN_PP; the non-linear model ranks the candidates at
+# SEARCH_ITER_NONLINEAR iterations (deterministic: equal to that iteration of a 300-iteration run)
+# and runs only the best to ADMM_ITER
+SEARCH_STEP = 2.0 ** 0.5
+SEARCH_GAIN_PP = 0.5
+SEARCH_ITER_NONLINEAR = 100
+DEFAULT_WEIGHTS = "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt"
+# Start of the target search: 0.03 * sqrt(2), Training-TDV's default target (the std of the
+# denoiser's input in the mask)
+DEFAULT_TARGET = 0.03 * 2 ** 0.5
+
+
+def load_subject(name):
+    if name == "cosmos":
+        return qsm3d.carga_cosmos(TRAINING_TDV / "datasets/qsm_cosmos", mascara="desafio")
+    if name == "sim2":
+        return qsm3d.carga_sim2(TRAINING_TDV / "datasets/qsm_sim2_me")
+    raise ValueError(name)
+
+
+def load_tdv(path, device):
+    # same configuration as variational_reconstruction.py
+    reg = TDV(in_channels=1, num_features=32, multiplier=1, num_mb=3, num_scales=3,
+              zero_mean=True, k1_norm=k1_norm_for(path)).to(device)
+    regularizer = ParameterLearningWrapper(reg, device=device)
+    regularizer.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+    regularizer.eval()
+    # NHWC convolutions: ~16 % faster per evaluation, same arithmetic up to the conv algorithm
+    return regularizer.to(memory_format=torch.channels_last)
+
+
+def mu_rule(datos, nonlinear):
+    """MU_TILDE * mean over the ADMM mask of the W^2 the ADMM uses (admm_wtdv normalizes it to
+    max 1 for the non-linear data term)."""
+    W2 = datos["W2"].astype(np.float64)
+    if nonlinear:
+        W2 = W2 / W2.max()
+    return MU_TILDE * float(W2[datos["mascara"].astype(bool)].mean())
+
+
+def variational_denoiser(regularizer, max_iter, tol, log):
+    """v [Z, Y, X] -> argmin 1/2||x - v||^2 + R(x), slice by slice along X, with nmAPG started from
+    the previous call's minimizer. `log` gets one dict per call (nmAPG iterations, all converged)."""
+    physics, data_fidelity = Denoising(), L2(sigma=1.0)
+    state = {"z": None, "ids": None}
+
+    def denoiser(v):
+        y_all = v.permute(2, 0, 1)[:, None].contiguous()
+        # v is masked: slices without brain are exactly 0 (nmAPG's relative residual would be
+        # 0/0 there) and the ADMM multiplies the output by the mask, so they stay 0. Each slice
+        # is cropped to the brain's bounding box plus CROP_MARGIN pixels (zeros outside).
+        nz = y_all[:, 0].abs() > 0
+        ids = torch.nonzero(nz.flatten(1).any(1)).flatten()
+        if state["ids"] is None:
+            state["ids"] = ids
+            box = []
+            for dim in (1, 2):
+                idx = torch.nonzero(nz.any(dim=3 - dim).any(0)).flatten()
+                lo = max(int(idx[0]) - CROP_MARGIN, 0)
+                hi = min(int(idx[-1]) + 1 + CROP_MARGIN, nz.shape[dim])
+                box.append(slice(lo, hi))
+            state["box"] = box
+        assert torch.equal(ids, state["ids"]), "the set of brain slices changed"
+        b0, b1 = state["box"]
+        assert nz[:, b0, b1].sum() == nz.sum(), "non-zero pixels outside the crop box"
+        y = y_all[ids][:, :, b0, b1].contiguous(memory_format=torch.channels_last)
+        x0 = y if state["z"] is None else state["z"]
+        with torch.no_grad():
+            z, st = reconstruct_nmAPG(y, physics, data_fidelity, regularizer, 1.0, NMAPG_STEP,
+                                      max_iter, tol, x_init=x0, return_stats=True)
+        log.append({"iters": int(st["steps"]) + 1, "converged": bool(st["converged"].all())})
+        state["z"] = z
+        out = torch.zeros_like(y_all)
+        out[ids, :, b0, b1] = z
+        return out[:, 0].permute(1, 2, 0).contiguous()
+
+    return denoiser
+
+
+def reusable_nrmse(row, iters, nonlinear, nmapg_cap):
+    """NRMSE at `iters` ADMM iterations from a row already there, or None: the row must have been made
+    with the nmAPG cap now in force (rows without the field are not reused), and with `iters`
+    iterations (non-linear: or more, read off its trajectory)."""
+    if row.get("nmapg_max_iter") != nmapg_cap:
+        return None
+    if row["max_iter"] == iters:
+        return row["nrmse_pct"]
+    if nonlinear and row["max_iter"] > iters:
+        return row["nrmse_trajectory_pct"][iters - 1]
+    return None
+
+
+def run_subject(a, regularizer, subject, device):
+    datos = load_subject(subject)
+    nonlinear = a.data_model == "nonlinear"
+    mu = a.mu if a.mu is not None else mu_rule(datos, nonlinear)
+    # datos_modelo and fase_por_ppm are Training-TDV's names ("nolineal" is its value)
+    extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
+
+    final_iter = ADMM_ITER[a.data_model]
+
+    def key(target):
+        return f"{target:.6g}", f"{mu:.6g}"
+
+    done = {}  # (target, mu) -> rows of this label, subject and data model
+    if a.output.is_file():
+        for line in a.output.read_text().splitlines():
+            row = json.loads(line)
+            if row["label"] == a.label and row["subject"] == subject and row["data_model"] == a.data_model:
+                done.setdefault((f"{row['target']:.6g}", f"{row['mu']:.6g}"), []).append(row)
+    chi_dir = None if a.save_chi is None else a.save_chi.joinpath(*a.label.split("|"))
+
+    def chi_file(target):
+        return chi_dir / f"{subject}_{a.data_model}_t{target:.6g}.npz"
+
+    def known(target, iters):
+        for row in done.get(key(target), []):
+            v = reusable_nrmse(row, iters, nonlinear, NMAPG_MAX_ITER[a.data_model])
+            if v is not None:
+                return v
+        return None
+
+    def alpha_identity(target, mu, **kw):
+        # the ADMM's alpha for `target`: one iteration with the identity as denoiser
+        return qsm3d.admm_wtdv([lambda v: v], datos, mu=mu, target_std=target, max_iter=1,
+                               tol=-math.inf, device=device, **kw)["alpha"]
+
+    def evaluate(target, iters=None, save=False):
+        iters = iters or final_iter
+        v = known(target, iters)
+        need_chi = save and chi_dir is not None and not chi_file(target).is_file()
+        if v is not None and not need_chi:
+            return v if math.isfinite(v) else math.inf
+        admm_target = target
+        if nonlinear:
+            # same alpha as the linear ADMM at `target`; alpha is linear in the target, so a
+            # unit-target run gives the conversion factor
+            a_lin = alpha_identity(target, mu_rule(datos, False))
+            admm_target = a_lin / alpha_identity(1.0, mu, **extra_admm)
+        calls = []
+        den = variational_denoiser(regularizer, NMAPG_MAX_ITER[a.data_model], NMAPG_TOL, calls)
+        t0 = time.perf_counter()
+        r = qsm3d.admm_wtdv([den], datos, mu=mu, target_std=admm_target, max_iter=iters,
+                            subidas_para_cortar=RISES[a.data_model] or None, device=device,
+                            tol=-math.inf, **extra_admm)
+        seconds = time.perf_counter() - t0
+        m = qsm3d.metricas_chi(r["chi"], datos)
+        row = {
+            "label": a.label, "weights": a.weights, "subject": subject, "target": target,
+            "mu": mu, "alpha": r["alpha"], "stop_reason": r["motivo"],
+            "data_model": a.data_model, "admm_target": admm_target, "max_iter": iters,
+            "nmapg_max_iter": NMAPG_MAX_ITER[a.data_model],
+            "iterations": r["iteraciones"], "it_min": r["it_min"],
+            "nrmse_pct": r["nrmse_final"], "nrmse_min_pct": r["nrmse_min"],
+            "xsim": float(m["xsim"]), "hfen_pct": float(m["hfen_pct"]),
+            "nmapg_iters_mean": float(np.mean([c["iters"] for c in calls])),
+            "nmapg_unconverged_calls": sum(not c["converged"] for c in calls),
+            "seconds": seconds, "nrmse_trajectory_pct": [float(x) for x in r["nrmse"]],
+            "x_update_trajectory_pct": [float(x) for x in r["x_update"]],
+        }
+        with a.output.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+        if save and chi_dir is not None:
+            chi_dir.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(chi_file(target), chi=r["chi"].astype(np.float32), target=target, mu=mu,
+                                alpha=r["alpha"], nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
+                                weights=a.weights)
+        print(f"{a.label} {subject} {a.data_model} target={target:g} mu={mu:g} | NRMSE "
+              f"{row['nrmse_pct']:.2f} % (t={r['it_min']}, {r['motivo']}) XSIM {row['xsim']:.4f} "
+              f"HFEN {row['hfen_pct']:.2f} % | nmAPG {row['nmapg_iters_mean']:.1f} mean iterations, "
+              f"{row['nmapg_unconverged_calls']} unconverged calls | {seconds:.0f} s", flush=True)
+        done.setdefault(key(target), []).append(row)
+        return row["nrmse_pct"] if math.isfinite(row["nrmse_pct"]) else math.inf
+
+    if a.alphas is not None:
+        # alpha is linear in the target: the target that gives each fixed alpha in this subject
+        # (chi_0 depends on mu: linear uses the run's mu, so the alpha is exact with --mu too)
+        a_unit = alpha_identity(1.0, mu_rule(datos, False) if nonlinear else mu)
+        for al in a.alphas.split(","):
+            evaluate(float(al) / a_unit, save=True)
+        return
+    if a.targets is not None:
+        for t in a.targets.split(","):
+            evaluate(float(t), save=True)
+        return
+    t = search(lambda x: evaluate(x, SEARCH_ITER_NONLINEAR if nonlinear else None), a.search_start)
+    best = evaluate(t, save=True)
+    print(f"BEST {a.label} {subject} target={t:.6g} NRMSE {best:.2f} %", flush=True)
+
+
+def search(f, t0):
+    """Minimum of f over the target, to +-1 % NRMSE: f at t0 and t0 * SEARCH_STEP**(+-1); walk while
+    the best is at an end; then, if the parabola through the best and its two neighbours (in
+    log(target)) predicts a gain > SEARCH_GAIN_PP, evaluate its vertex. 3-5 evaluations near t0."""
+    k = {0: f(t0), 1: f(t0 * SEARCH_STEP), -1: f(t0 / SEARCH_STEP)}
+    while True:
+        b = min(k, key=k.get)
+        if b == max(k):
+            k[b + 1] = f(t0 * SEARCH_STEP ** (b + 1))
+        elif b == min(k):
+            k[b - 1] = f(t0 * SEARCH_STEP ** (b - 1))
+        else:
+            break
+    fm, f0, fp = k[b - 1], k[b], k[b + 1]
+    curv = fm - 2 * f0 + fp
+    t = t0 * SEARCH_STEP ** b
+    if math.isfinite(curv) and curv > 0:
+        x = 0.5 * (fm - fp) / curv  # vertex, in steps from b (|x| <= 1/2)
+        pred = f0 - (fp - fm) ** 2 / (8 * curv)
+        if f0 - pred > SEARCH_GAIN_PP and f(t * SEARCH_STEP ** x) < f0:
+            t = t * SEARCH_STEP ** x
+    return t
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--weights", default=DEFAULT_WEIGHTS)
+    p.add_argument("--label", default=None, help="default: the weights' file name without .pt")
+    p.add_argument("--subject", default="cosmos,sim2", help="comma-separated: cosmos, sim2")
+    p.add_argument("--data_model", choices=("linear", "nonlinear"), default="linear",
+                   help="nonlinear: FANSI's nlTV data term (radians); targets are then "
+                        "*linear-equivalent*: each is converted to the non-linear target that gives "
+                        "the same alpha (denoiser input scale) as the linear ADMM at that target")
+    p.add_argument("--targets", default=None, help="comma-separated targets, no search")
+    p.add_argument("--alphas", default=None,
+                   help="comma-separated fixed alphas (the scale from ppm to the network's input, "
+                        "the same for every subject), no search; each becomes the linear target "
+                        "that gives that alpha in this subject")
+    p.add_argument("--search_start", type=float, default=DEFAULT_TARGET,
+                   help="start target of the pattern search (default mode)")
+    p.add_argument("--mu", type=float, default=None, help="override the mu rule")
+    p.add_argument("--output", type=Path, default=Path("resultados_qsm/qsm.jsonl"))
+    p.add_argument("--save_chi", type=Path, default=Path("reconstrucciones_qsm"),
+                   help="directory for the reported chi (.npz, <label split at |>/<subject>_...)")
+    a = p.parse_args()
+    a.label = a.label or Path(a.weights).stem
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # deterministic cuDNN/cuBLAS (no benchmark): the same run gives the same NRMSE
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    regularizer = load_tdv(a.weights, device)
+    a.output.parent.mkdir(parents=True, exist_ok=True)
+    for subject in a.subject.split(","):
+        run_subject(a, regularizer, subject, device)
+
+
+if __name__ == "__main__":
+    main()

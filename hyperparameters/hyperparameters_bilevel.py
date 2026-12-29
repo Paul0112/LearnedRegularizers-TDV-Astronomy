@@ -8,7 +8,7 @@ import argparse
 
 
 def get_bilevel_hyperparameters(regularizer_name, problem):
-    if not problem in ["Denoising", "CT"]:
+    if not problem in ["Denoising", "Denoising3D", "CT"]:
         raise ValueError("Unknown Problem!")
     if not regularizer_name in ["CRR", "WCRR", "ICNN", "IDCNN", "LAR", "TDV", "LSR"]:
         raise ValueError("Unknown Regularizer!")
@@ -16,7 +16,7 @@ def get_bilevel_hyperparameters(regularizer_name, problem):
 
     # hyperparmaters which are the same for all settings:
     args.score_sigma = (
-        3e-2 if problem == "Denoising" else 1.5e-2
+        1.5e-2 if problem == "CT" else 3e-2
     )  # noise level for pretraining
     args.adabelief = True  # chooses optimizer
     args.jacobian_regularization = True  # whether to use Jacobian regularization
@@ -167,7 +167,7 @@ def get_bilevel_hyperparameters(regularizer_name, problem):
         args.pretrain_lr = 4e-4  # learning rate in pretraining
         args.pretrain_alpha = True  # set to False to fix alpha during pretraining
 
-        if problem == "Denoising":
+        if problem in ["Denoising", "Denoising3D"]:
             args.pretrain_epochs = 7500  # number of epochs in pretraining
             args.jacobian_regularization_parameter = (
                 1e-4  # Jacobian regularization parameter

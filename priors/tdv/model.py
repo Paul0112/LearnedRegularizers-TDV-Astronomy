@@ -3,12 +3,21 @@ import torch.nn as nn
 import torch.nn.functional as F
 from deepinv.optim import Prior
 import math
+import os
 
 from .conv import *
 
 import unittest
 
 __all__ = ["TDV"]
+
+
+def k1_norm_for(weights_path, problem="Denoising"):
+    """K1 norm a checkpoint was trained with: the authors' files (..._for_<problem>.pt) bound K1 by
+    its per-filter l2 norm, ours (training_bilevel.py) by the joint spectral norm. No path: the authors'."""
+    if weights_path is None or os.path.basename(weights_path).endswith(f"_for_{problem}.pt"):
+        return "l2"
+    return "spectral_joint"
 
 
 class TDV(Prior):
@@ -24,8 +33,14 @@ class TDV(Prior):
         num_mb=3,
         zero_mean=True,
         num_scales=3,
+        k1_norm="l2",
+        dim=2,
+        pad_mode="zeros",
     ):
         super().__init__()
+        assert k1_norm in ("l2", "spectral_joint")
+        if dim not in (2, 3):
+            raise ValueError(f"dim must be 2 or 3, got {dim}")
 
         self._fn = self.energy
 
@@ -36,16 +51,20 @@ class TDV(Prior):
         self.pot, self.act = lambda x: x**2 / 2, lambda x: x
         self.zero_mean = zero_mean
         self.num_scales = num_scales
+        self.dim = dim
+        self.pad_mode = pad_mode
+        Conv = Conv2d if dim == 2 else Conv3d
 
         # construct the regularizer
-        self.K1 = Conv2d(
+        self.K1 = Conv(
             self.in_channels,
             self.num_features,
             3,
             zero_mean=self.zero_mean,
             invariant=False,
-            bound_norm=True,
+            bound_norm=True if k1_norm == "l2" else k1_norm,  # "l2" or "spectral_joint"
             bias=False,
+            pad_mode=pad_mode,
         )
         self.mb = nn.ModuleList(
             [
@@ -55,12 +74,20 @@ class TDV(Prior):
                     bound_norm=False,
                     invariant=False,
                     multiplier=self.multiplier,
+                    dim=dim,
+                    pad_mode=pad_mode,
                 )
                 for _ in range(self.num_mb)
             ]
         )
-        self.KN = Conv2d(
-            self.num_features, 1, 1, invariant=False, bound_norm=False, bias=False
+        self.KN = Conv(
+            self.num_features,
+            1,
+            1,
+            invariant=False,
+            bound_norm=False,
+            bias=False,
+            pad_mode=pad_mode,
         )
 
     def energy(self, x):
@@ -68,12 +95,13 @@ class TDV(Prior):
         return self._potential(x)
 
     def g(self, x):
-        return self.energy(x).sum(dim=(1, 2, 3))
+        return self.energy(x).sum(dim=tuple(range(1, x.ndim)))
 
     def grad(self, x, get_energy=False):
         x = self._transformation(x)
         if get_energy:
-            energy = self._potential(x).sum(dim=(1, 2, 3))
+            # sum over every non-batch axis: dim=(1, 2, 3) is silently wrong in 3D
+            energy = self._potential(x).sum(dim=tuple(range(1, x.ndim)))
         # and its gradient
         x = self._activation(x)
         grad = self._transformation_T(x)
@@ -141,25 +169,30 @@ class Softplus_fun2(torch.autograd.Function):
 
 
 class MicroBlock(nn.Module):
-    def __init__(self, num_features, bound_norm=False, invariant=False):
+    def __init__(
+        self, num_features, bound_norm=False, invariant=False, dim=2, pad_mode="zeros"
+    ):
         super(MicroBlock, self).__init__()
+        Conv = Conv2d if dim == 2 else Conv3d
 
-        self.conv1 = Conv2d(
+        self.conv1 = Conv(
             num_features,
             num_features,
             kernel_size=3,
             invariant=invariant,
             bound_norm=bound_norm,
             bias=False,
+            pad_mode=pad_mode,
         )
         self.act = Softplus2()
-        self.conv2 = Conv2d(
+        self.conv2 = Conv(
             num_features,
             num_features,
             kernel_size=3,
             invariant=invariant,
             bound_norm=bound_norm,
             bias=False,
+            pad_mode=pad_mode,
         )
 
         # save the gradient of the the activation function for the backward path
@@ -189,8 +222,12 @@ class MacroBlock(nn.Module):
         multiplier=1,
         bound_norm=False,
         invariant=False,
+        dim=2,
+        pad_mode="zeros",
     ):
         super().__init__()
+        ConvDown = ConvScale2d if dim == 2 else ConvScale3d
+        ConvUp = ConvScaleTranspose2d if dim == 2 else ConvScaleTranspose3d
 
         self.num_scales = num_scales
 
@@ -203,11 +240,15 @@ class MacroBlock(nn.Module):
                         num_features * multiplier**i,
                         bound_norm=bound_norm,
                         invariant=invariant,
+                        dim=dim,
+                        pad_mode=pad_mode,
                     ),
                     MicroBlock(
                         num_features * multiplier**i,
                         bound_norm=bound_norm,
                         invariant=invariant,
+                        dim=dim,
+                        pad_mode=pad_mode,
                     ),
                 ]
             )
@@ -220,6 +261,8 @@ class MacroBlock(nn.Module):
                         num_features * multiplier ** (num_scales - 1),
                         bound_norm=bound_norm,
                         invariant=invariant,
+                        dim=dim,
+                        pad_mode=pad_mode,
                     )
                 ]
             )
@@ -231,23 +274,25 @@ class MacroBlock(nn.Module):
         self.conv_up = []
         for i in range(1, num_scales):
             self.conv_down.append(
-                ConvScale2d(
+                ConvDown(
                     num_features * multiplier ** (i - 1),
                     num_features * multiplier**i,
                     kernel_size=3,
                     bias=False,
                     invariant=invariant,
                     bound_norm=bound_norm,
+                    pad_mode=pad_mode,
                 )
             )
             self.conv_up.append(
-                ConvScaleTranspose2d(
+                ConvUp(
                     num_features * multiplier ** (i - 1),
                     num_features * multiplier**i,
                     kernel_size=3,
                     bias=False,
                     invariant=invariant,
                     bound_norm=bound_norm,
+                    pad_mode=pad_mode,
                 )
             )
         self.conv_down = nn.ModuleList(self.conv_down)

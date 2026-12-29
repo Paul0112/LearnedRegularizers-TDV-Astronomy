@@ -1,0 +1,113 @@
+"""
+CPU tests of the QSM wrapper (qsm_tdv2d.py). Run from the repository root:
+
+    CUDA_VISIBLE_DEVICES="" taskset -c 16-31 .venv/bin/python tests/test_qsm_tdv2d.py
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import qsm_tdv2d as q
+from priors.tdv.model import k1_norm_for
+
+WEIGHTS = ROOT / "weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt"
+torch.set_num_threads(8)
+
+
+def volume():
+    """40 x 40 x 6 volume: disc mask in the middle slices (1..4), empty slices 0 and 5."""
+    g = torch.Generator().manual_seed(0)
+    yy, xx = torch.meshgrid(torch.arange(40), torch.arange(40), indexing="ij")
+    disc = ((yy - 20) ** 2 + (xx - 20) ** 2) < 12 ** 2
+    mask = torch.zeros(40, 40, 6, dtype=torch.bool)
+    mask[:, :, 1:5] = disc[:, :, None]
+    return (0.5 + 0.3 * torch.randn(40, 40, 6, generator=g)).clamp(min=0) * mask, mask
+
+
+def test_denoiser_empty_slices_determinism_and_log():
+    # slices without brain stay 0, two fresh denoisers agree exactly, the log has one entry per call
+    v, _ = volume()
+    log = []
+    d = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, log)
+    out1 = d(v)
+    d(v)  # warm-started second call
+    out2 = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, [])(v)
+    assert out1.shape == v.shape
+    assert torch.count_nonzero(out1[:, :, 0]) == 0 and torch.count_nonzero(out1[:, :, 5]) == 0
+    assert out1[:, :, 1:5].abs().sum() > 0
+    assert torch.equal(out1, out2)
+    assert len(log) == 2 and all(e["iters"] >= 1 for e in log)
+    assert set(log[0]) == {"iters", "converged"}
+
+
+def test_k1_norm_from_file_name():
+    for name, k1 in ((None, "l2"), ("weights/TDV_bilevel_JFB_for_Denoising.pt", "l2"),
+                     ("TDV_bilevel_JFB_for_Denoising_blind15-35_seed0_r2.pt", "spectral_joint"),
+                     ("x_for_Denoising.pt.bak", "spectral_joint")):
+        assert k1_norm_for(name) == k1
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_tdv(**kw):
+        seen.append(kw["k1_norm"])
+        raise Stop
+
+    real, q.TDV = q.TDV, fake_tdv
+    try:
+        for name, k1 in (("weights/TDV_bilevel_JFB_for_Denoising.pt", "l2"),
+                         ("TDV_bilevel_JFB_for_Denoising_blind15-35_seed0.pt", "spectral_joint"),
+                         ("x_for_Denoising.pt.bak", "spectral_joint")):
+            try:
+                q.load_tdv(name, "cpu")
+            except Stop:
+                pass
+            assert seen[-1] == k1
+    finally:
+        q.TDV = real
+
+
+def test_mu_rule():
+    W2 = np.ones((4, 4, 2), dtype=np.float32)
+    W2[0, 0, 0] = 5.0          # inside the mask
+    W2[3, 3, 1] = 100.0        # outside the mask: counts only for the non-linear normalization
+    mask = np.zeros(W2.shape, dtype=bool)
+    mask[:2, :2, :] = True     # 8 voxels, one of them 5, the rest 1 -> mean 12/8
+    datos = {"W2": W2, "mascara": mask}
+    assert abs(q.mu_rule(datos, False) - q.MU_TILDE * 12 / 8) < 1e-12
+    assert abs(q.mu_rule(datos, True) - q.MU_TILDE * 12 / 8 / 100) < 1e-12
+
+
+def test_nmapg_cap_10_in_both_models():
+    # author, 23-12: nmAPG at most 10 steps per ADMM iteration in linear and non-linear
+    assert q.NMAPG_MAX_ITER == {"linear": 10, "nonlinear": 10}
+
+
+def test_rows_reused_only_with_the_same_nmapg_cap():
+    # a row is reused only if it was made with the nmAPG cap now in force; rows without the field
+    # (made before it was recorded) are not reused
+    row = {"max_iter": 300, "nrmse_pct": 30.0, "nrmse_trajectory_pct": [40.0] * 99 + [35.0] + [30.0] * 200,
+           "nmapg_max_iter": 10}
+    assert q.reusable_nrmse(row, 300, True, 10) == 30.0
+    assert q.reusable_nrmse(row, 100, True, 10) == 35.0  # a longer non-linear run, at iteration 100
+    assert q.reusable_nrmse(row, 100, False, 10) is None  # linear: only the same length
+    assert q.reusable_nrmse(row, 300, True, 1000) is None
+    old = {k: v for k, v in row.items() if k != "nmapg_max_iter"}
+    assert q.reusable_nrmse(old, 300, True, 10) is None
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            if name == "test_denoiser_empty_slices_determinism_and_log" and not WEIGHTS.exists():
+                print(f"SKIP {name}: paper checkpoint missing")
+                continue
+            fn()
+            print(f"OK {name}")

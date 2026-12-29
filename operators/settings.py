@@ -40,7 +40,7 @@ def get_operator(problem, device):
     device - used device ("cpu" or "cuda")
     """
 
-    if problem == "Denoising":
+    if problem in ("Denoising", "Denoising3D"):  # deepinv is dimension agnostic
         noise_level = 0.1
         physics = Denoising(noise_model=GaussianNoise(sigma=noise_level))
         data_fidelity = L2(sigma=1.0)
