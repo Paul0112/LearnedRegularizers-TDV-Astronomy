@@ -1,21 +1,25 @@
 # Contexto: qué se probó y qué no funcionó
 
-NRMSE / XSIM. Casi todo es un sujeto y una semilla. Actualizado el 29-12-2026.
+NRMSE % / XSIM. Casi todo es un sujeto y una semilla, con α, μ̃ o la fuerza elegidos mirando la referencia. Actualizado el 29-12-2026.
+La línea base (TV y cada red) está en la tabla «Resultados» de `readme.md`.
 
-| Se probó | Qué pasó | Por qué |
-|---|---|---|
-| Elegir la red por PSNR | en 3D el PSNR sube hasta la época 200 y el QSM empeora desde la 25 (29.26 / 0.819 → 30.69 / 0.808) | se entrena con T1, no con susceptibilidad (hipótesis) |
-| Red ciega contra ruido fijo (2D) | no mejora el QSM | — |
-| Ruido ciego más amplio (COSMOS / Sim2 lineal, NRMSE) | σ 0.81–42 falla: 37.71 / 42.87; σ 5–50: 27.14 / 34.85; ruido fijo: 27.15 / 33.94 | una sola fuerza no cubre tanto rango (inferencia); el ADMM le muestra a la red σ ≈ 13–37 |
-| Ajustar α y s con JFB | diverge con ruido ciego; se usa IFT | JFB está sesgado en s |
-| Cubos de borde (30 %, 3D) | 29.50 / 0.817 contra 30.33 / 0.810: no concluyente | la mejora no está en el borde |
-| Bilevel 3D largo | saltos del gradiente en las épocas 119, 126, 243 y 257; se recupera solo | causa sin aislar |
-| nmAPG sin tope en el ADMM | oscila (28.18 / 0.812 en 63 min) | subproblema no convexo (medido); que sea la causa, hipótesis |
-| Tope de 1 paso | en 2D empeora (28.53 / 0.803); en 3D da igual | — |
-| Búsqueda de línea con reintentos | hasta 150 por paso, sin ganancia | cerca de converger, el descenso pedido es menor que el redondeo |
-| μ₂ = 0.1 fijo | rápido en COSMOS, diverge en Sim2 | depende de W²: por eso `mu2_rule` |
-| QSM directo, sin ADMM | 27.94 / 0.825 contra 26.82 / 0.828 | cae en otro punto estacionario |
-| TDV 2D en tres ejes | 26.35 / 0.832 contra 26.90 / 0.828, a 2.2 veces el tiempo | ganancia chica |
-| In vivo | el ADMM mejora y después empeora con cualquier μ | la forma del error del dato, no el prior; abierto |
+| Se probó | Dónde | Qué pasó | Por qué |
+|---|---|---|---|
+| Elegir la red por PSNR | COSMOS · no lineal · 3D | el PSNR sube hasta la época 200; el QSM mejora sólo hasta la 25: 32.24 / 0.781 (época 0), 29.26 / 0.819 (25), 30.69 / 0.808 (200) | se entrena con T1, no con susceptibilidad (hipótesis) |
+| Red ciega contra ruido fijo | COSMOS y Sim2 · lineal y no lineal · 2D | empatan dentro de ±1 % de NRMSE | — |
+| Ruido ciego log-uniforme, σ 0.81–42 | COSMOS / Sim2 · lineal · 2D, sólo NRMSE | falla: 37.71 / 42.87. Ciega 5–50: 27.14 / 34.85; ruido fijo: 27.15 / 33.94 | no es el rango: con la distribución inversa, el mismo rango da 28.71 / 34.18. El ADMM le muestra a la red σ ≈ 13–37 |
+| Ajustar α y s con JFB | entrenamiento 2D, ruido ciego | diverge; se usa IFT | JFB está sesgado en s |
+| Cubos de borde (30 %) | COSMOS · no lineal · 3D, época 50 | 29.50 / 0.817 contra 30.33 / 0.810 sin ellos, y no supera a la época 25: no concluyente | la mejora no está en el borde |
+| Bilevel 3D largo | entrenamiento 3D | saltos del gradiente en las épocas 119, 126, 243 y 257; se recupera solo | causa sin aislar |
+| nmAPG sin tope en el ADMM | COSMOS · no lineal · 2D de los autores | oscila: 28.18 / 0.812 en 63 min | subproblema no convexo (medido); que sea la causa, hipótesis |
+| Tope de 1 paso | COSMOS · no lineal | en 2D (red de los autores) empeora: 28.53 / 0.803 contra 26.82 / 0.828. En 3D da lo mismo en la mitad del tiempo: 29.15 / 0.820 en 123 s | — |
+| Búsqueda de línea con reintentos | COSMOS · no lineal · 2D de los autores y 3D | hasta 150 por paso, sin ganancia | cerca de converger, el descenso pedido es menor que el redondeo |
+| μ₂ = 0.1 fijo | no lineal · 2D de los autores | rápido en COSMOS, diverge en Sim2 | depende de W²: por eso `mu2_rule` |
+| QSM directo, sin ADMM | COSMOS · no lineal · 2D de los autores | 27.94 / 0.825 contra 26.90 / 0.828 del ADMM anterior | cae en otro punto estacionario |
+| TDV 2D en tres ejes | COSMOS · no lineal · 2D de los autores, ADMM anterior | 26.35 / 0.832 contra 26.90 / 0.828, a 2.2 veces el tiempo | ganancia chica |
+| α = 1, o α por el rango de χ₀ | COSMOS y Sim2 · 2D | α = 1 cuesta 12–14 puntos en COSMOS; por el rango, 36.20 / 0.779 y 38.48 / 0.811 | μ no compensa a α |
+| α y fuerza de la 2D en la red 3D | COSMOS · no lineal · 3D | 36.46 / 0.749 | cada red tiene sus constantes |
+| Más vueltas o más fuerza | COSMOS · no lineal · 3D | a 300 vueltas, 29.55 / 0.815 (a 120, 29.26 / 0.819); con el doble y el cuádruple de fuerza, 30.88 / 0.807 y 33.67 / 0.778 | — |
+| In vivo | challenge 2016 · no lineal · 2D de los autores | el ADMM mejora y después empeora con cualquier μ | la forma del error del dato, no el prior; abierto |
 
-El ADMM rápido no está probado in vivo. En Sim2 lineal baja el XSIM de 0.819 a 0.803.
+El ADMM rápido no está probado in vivo. En Sim2 lineal, donde el ADMM ya falla (NRMSE ≈ 40 %), da 40.00 / 0.803 contra 39.91 / 0.819 del anterior.

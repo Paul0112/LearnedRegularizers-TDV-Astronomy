@@ -1,0 +1,40 @@
+# Estructura del repo
+
+```
+training_bilevel.py            entrena: Tweedie, ajuste de α y s, bilevel
+qsm_tdv2d.py, qsm_tdv3d.py     reconstruyen QSM con la red 2D y con la 3D
+variational_reconstruction.py  evalúa la red como denoiser en BSD68
+tdv/          la red, el solver y el entrenamiento (del repo original, sólo TDV)
+ddr/          el ADMM de QSM y los cubos 3D (copia recortada de Training-TDV)
+lanzadores/   los .sh que lanzan los entrenamientos en el servidor
+tests/        un archivo por tema; cada uno se corre solo, en CPU
+weights/      los pesos que están en git
+dataset/      BSD68, las 68 imágenes de prueba
+resultados/   lo que escribe una corrida; no está en git
+```
+
+Dónde va cada cosa:
+
+- Lo que se corre, en la raíz. Lo que esos guiones importan, en `tdv/` o en `ddr/`.
+- `ddr/` sigue aparte porque es copia de otro repo: un arreglo se trae comparando archivo contra archivo.
+- Una corrida escribe sólo en `resultados/`, salvo los pesos, que van a `weights/`.
+
+## Qué cambió el 29-12-2026
+
+| Antes | Ahora | Por qué |
+|---|---|---|
+| `priors/tdv/`, `priors/`, `evaluation/`, `operators/`, `training_methods/`, `training_methods/utils/` y el código de `dataset/` | `tdv/`, un archivo por módulo | Eran siete carpetas de uno o dos archivos: la forma del repo original, que tenía muchos regularizadores |
+| `operators/settings.py` | `tdv/operators.py` | El nombre dice lo que tiene |
+| `get_dataset` en `dataset/__init__.py` | al final de `tdv/datasets.py` | Queda junto a las clases que usa |
+| `entrenamiento_final/lanza.sh`, `entrenamiento_3d/lanza_{pretrain,bilevel}.sh` | `lanzadores/lanza_2d.sh`, `lanza_3d_pretrain.sh`, `lanza_3d_bilevel.sh` | Una sola carpeta para los `.sh` |
+| `RECIPE` en `training_bilevel.py` más `hyperparameters/` | `TRAINING_PLAN`, la pauta de entrenamiento, al comienzo de `training_bilevel.py` | Los lr y el Jacobiano vivían en otro archivo |
+| `resultados_qsm/`, `reconstrucciones_qsm/`, `admm_3d.jsonl`, `admm_3d_chi/`, `log_training_*.log` en la raíz, `savings/`, logs en `entrenamiento_*/` | `resultados/`: `qsm_2d.jsonl`, `qsm_3d.jsonl`, `chi_2d/`, `chi_3d/`, `logs/`, `denoising/` | Un solo lugar, una sola línea en `.gitignore` |
+
+Los imports cambian en consecuencia, por ejemplo `from tdv.model import TDV` y `from tdv.nmAPG import reconstruct_nmAPG`.
+
+## Qué no cambió
+
+- El contenido de los archivos movidos, salvo sus líneas de `import`.
+- `ddr/`, los pesos y sus nombres.
+- Los valores de la pauta de entrenamiento: las llamadas a los entrenadores son las mismas que antes.
+- W&B sigue escribiendo en su carpeta `wandb/`; en su configuración las claves pasaron de `recipe/…` a `plan/…`.

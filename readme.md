@@ -4,13 +4,57 @@ Fork de [LearnedRegularizers](https://github.com/johertrich/LearnedRegularizers)
 que conserva sólo el regularizador TDV y su entrenamiento, y le agrega TDV 3D, entrenamiento ciego al nivel de ruido y el
 ADMM *plug-and-play* para QSM. Los otros regularizadores, sus pesos y el experimento de CT están en el repo original.
 
+## El problema y el método
+
+QSM busca la susceptibilidad χ a partir de la fase medida φ = D∗χ, con D el dipolo. D se anula en un cono de
+frecuencias, así que la inversión necesita un regularizador R:
+
+    min_χ  ½‖W(D∗χ − φ)‖² + R(χ)
+
+- **R es una red, el TDV** (Kobler et al.): a una imagen le asigna una energía. Se entrena sólo como *denoiser*, con
+  imágenes naturales en 2D y con cubos T1 de cerebro en 3D. Nunca ve susceptibilidad.
+- **Se resuelve con ADMM** (`ddr/qsm3d.py`). El paso del prior es un denoising, z = argmin_x ½‖x − v‖² + R(x), que se
+  resuelve con unos pocos pasos de nmAPG (`tdv/nmAPG.py`). La red 2D lo hace corte a corte; la 3D, sobre el volumen entero.
+- **Término de datos:** el lineal de arriba o el no lineal de FANSI, ½‖W(e^{iD∗χ} − e^{iφ})‖². El principal es el no lineal.
+
+| Símbolo | En el código | Qué es |
+|---|---|---|
+| α | `--alpha` (3D); `--targets` o `--alphas` (2D) | Lleva χ, en ppm, a la escala de entrada de la red: v = α·M·χ. Con un *target*, α = target / desviación estándar de χ₀ en la máscara |
+| μ, μ̃ | `--mu` (2D), `--mu_tilde` (3D) | Peso del prior en el ADMM: μ = μ̃ · media de W² en la máscara. Por defecto μ̃ = 0.008 |
+| λ | `--lam` (3D) | Multiplica a R. La *fuerza* del prior es λ·μ̃ |
+| α y s de la red | `alpha` y `scale` en los pesos | Dos escalares aprendidos, R̃(x) = e^(α − 2s)·R(e^s·x). No son el α del ADMM |
+
+Las métricas son NRMSE (%, menor es mejor) y XSIM (de 0 a 1, mayor es mejor), siempre juntas.
+
+## Resultados
+
+COSMOS y Sim2 son sujetos simulados con referencia. Término de datos no lineal, NRMSE % / XSIM. Es un sujeto y una
+semilla, y los parámetros de cada método se eligieron mirando la referencia: son cotas optimistas.
+
+| | COSMOS | Sim2 |
+|---|---|---|
+| TV de FANSI (medido en Training-TDV) | 28.85 / 0.813 | 30.95 / 0.843 |
+| TDV 2D de los autores | 26.82 / 0.828 | 31.22 / 0.867 |
+| TDV 2D nuestra (`…blind10-40_seed0_r2.pt`), con el ADMM anterior | 28.12 / 0.813 | 33.08 / 0.844 |
+| TDV 3D, época 25 | 29.26 / 0.819 | sin medir |
+
+- La red 2D de los autores supera a TV en COSMOS; en Sim2 gana en XSIM y pierde 0.3 puntos de NRMSE.
+- La red 3D gana en XSIM y pierde 0.4 puntos de NRMSE en COSMOS; falta medirla en Sim2.
+- **Límite:** con datos in vivo todavía no funciona; el ADMM mejora y después empeora.
+
+Lo que se probó y no sirvió, con sus números, está en [`contexto.md`](contexto.md).
+
 ## Instalación
 
 ```
-conda env create --file=environment.yaml
+uv venv --python 3.13
+uv pip install numpy scipy matplotlib torch torchvision deepinv scikit-image   # wandb es opcional
+source .venv/bin/activate
 ```
 
-Python 3.13 o más nuevo (lo pide `ddr/data3d.py`). `wandb` es opcional.
+- Probado con torch 2.13.0, deepinv 0.5.0 y numpy 2.5.5. Las versiones no están fijadas: una instalación nueva trae otras más recientes.
+- Con conda: `conda env create --file=environment.yaml`.
+- Python 3.13 o más nuevo (lo pide `ddr/data3d.py`).
 
 ## Datos
 
@@ -25,7 +69,14 @@ BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás
 
 ## Entrenar
 
-`training_bilevel.py` corre tres fases seguidas: Tweedie (pre-entrenamiento), ajuste de α y s, y bilevel.
+`training_bilevel.py` corre tres fases seguidas:
+
+1. **Tweedie** (pre-entrenamiento, 50 000 pasos): la red aprende a que un paso de gradiente, y − ∇R(y), devuelva la
+   imagen limpia. Sólo deja un punto de partida estable.
+2. **Ajuste de α y s** (5 épocas): con la red fija, se ajustan sus dos escalares.
+3. **Bilevel** (2D: 100 + 200 + 20 épocas; 3D: 100 + 200): se entrena toda la red para que el minimizador de
+   ½‖x − y‖² + R(x) se parezca a la imagen limpia.
+
 La pauta de entrenamiento (qué entrena cada fase, por cuánto y con qué lr) es `TRAINING_PLAN`, al comienzo del archivo.
 
 ```
@@ -43,15 +94,32 @@ No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D inc
 - `--load_pretrain True`, `--load_parameter_fitting True`: parten de una fase ya hecha.
 - `--resume True`: sigue un bilevel cortado desde su última validación.
 
+Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamientos en un servidor de dos GPU (suponen `.venv` y
+`systemd-run`). En 3D, con una RTX 5070 Ti de 16 GB, el bilevel llega a la época 25 en unas 5 horas y avanzó 279 épocas en 4 días.
+
 ## Reconstruir QSM
 
 ```
-# 2D, corte a corte; sin --targets busca el mejor target contra la referencia
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --targets 0.06
+# 2D, corte a corte. Sin --data_model el término de datos es el lineal; sin --targets busca el mejor target contra la referencia
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --data_model nonlinear --targets 0.0424
 
 # 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
 ```
+
+En COSMOS el target 0.0424 es α ≈ 3.46. Una reconstrucción de COSMOS tarda cerca de 1.5 minutos en 2D y 4 en 3D.
+
+## Qué escribe una corrida
+
+Todo va a `resultados/`, que no está en git, salvo los pesos, que van a `weights/`.
+
+| Archivo | Qué tiene |
+|---|---|
+| `qsm_2d.jsonl` | una línea JSON por reconstrucción 2D: `nrmse_pct`, `xsim`, `target`, `alpha`, `mu`, `seconds` y la trayectoria. Una fila que ya existe no se recalcula |
+| `qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `lam`, `mu_tilde`, `seg` y la trayectoria |
+| `chi_2d/`, `chi_3d/` | las χ reconstruidas, en `.npz` |
+| `logs/` | los logs de entrenamiento |
+| `denoising/` | las imágenes de `variational_reconstruction.py --save_results True` |
 
 ## Evaluar el denoiser en BSD68
 
@@ -75,9 +143,24 @@ python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denois
 
 ## Dónde está cada cosa
 
-- `priors/tdv/`: la red, 2D y 3D. `evaluation/nmAPG.py`: el solver. `training_methods/`: Tweedie y bilevel.
+- Lo que se corre está en la raíz: `training_bilevel.py`, `qsm_tdv2d.py`, `qsm_tdv3d.py` y `variational_reconstruction.py`.
+- `tdv/`: la red, 2D y 3D (`model.py`, `conv.py`), el solver (`nmAPG.py`) y el entrenamiento (`score_training.py`, `bilevel_training.py`).
 - `ddr/`: el ADMM, los sujetos, las métricas (`qsm3d.py`) y los cubos 3D (`data3d.py`), copiados de Training-TDV (`ecbc48a`).
-- `contexto.md`: qué se probó y qué no funcionó. `AGENTS.md`: reglas para agentes. `tests/`: cada archivo se corre con `python tests/<archivo>.py`, en CPU.
+- `tests/`: cada archivo se corre con `python tests/<archivo>.py`, en CPU.
+- El mapa completo y lo que se reorganizó: [`estructura.md`](estructura.md). Lo ya probado: [`contexto.md`](contexto.md). Reglas para agentes: `AGENTS.md`.
+
+## Referencias
+
+- Kobler, Effland, Kunisch, Pock. *Total Deep Variation: A Stable Regularizer for Inverse Problems.* *IEEE TPAMI* 44(12):9163–9180,
+  2022 ([doi:10.1109/TPAMI.2021.3124086](https://doi.org/10.1109/TPAMI.2021.3124086)). El TDV.
+- Milovic et al. *Fast Nonlinear Susceptibility Inversion with Variational Regularization.* *Magn. Reson. Med.* 80(2):814–821, 2018.
+  FANSI: el término de datos no lineal y TV.
+- Milovic et al. *XSIM: A structural similarity index measure optimized for MRI QSM.* *Magn. Reson. Med.* 93(1):411–421, 2025
+  ([doi:10.1002/mrm.30271](https://doi.org/10.1002/mrm.30271)).
+- Langkammer et al. *Quantitative Susceptibility Mapping: Report from the 2016 Reconstruction Challenge.* *Magn. Reson. Med.*
+  79(3):1661–1673, 2018. El sujeto COSMOS.
+- QSM Challenge 2.0 Organization Committee. *QSM reconstruction challenge 2.0: Design and report of results.* *Magn. Reson. Med.*
+  86(3):1241–1255, 2021. El sujeto Sim2.
 
 ## Cita
 
