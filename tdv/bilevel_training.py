@@ -16,6 +16,7 @@ import os
 import time
 from .adabelief import AdaBelief
 from . import wandb_min
+from .noise import zone_noise
 
 
 def lr_at(it, lr0, n0, n_total):
@@ -59,6 +60,7 @@ def bilevel_training(
     # (sigma_min, sigma_max): blind noise, sigma uniform per sample (lmbd unchanged); None keeps the
     # noise of physics
     sigma_range=None,
+    zones=False,  # with sigma_range: the noise of noise.py (zones and correlated); the validation is always white
     sigma_val=None,  # noise levels of the validation (seeded, the same every time); selection by their mean PSNR
     wandb_run=None,  # a run from utils.wandb_min.open_run (None: no tracking)
     channels_last=False,  # NHWC memory format for the regularizer and the training batches
@@ -335,6 +337,9 @@ def bilevel_training(
                 x = x.contiguous(memory_format=fmt)
             if sigma_range is None:
                 y = physics(x)
+            elif zones:
+                Ax = physics.A(x)
+                y = Ax + zone_noise(Ax, sigma_range)
             else:
                 # blind sigma, uniform per sample
                 sigma = sigma_range[0] + (sigma_range[1] - sigma_range[0]) * torch.rand(

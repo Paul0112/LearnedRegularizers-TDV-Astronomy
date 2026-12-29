@@ -92,7 +92,8 @@ def evaluador(is3d, sigma):
     alpha, lam = (qsm_tdv2d.OTHER_3D[0], LAM) if is3d else (qsm_tdv2d.OTHER_2D[0], 1.0)
     sujetos = {s: qsm_tdv2d.load_subject(s) for s in qsm_tdv2d.FASE}
     mu = {s: qsm_tdv2d.mu_from_phase(d, True, alpha, sigma) / lam for s, d in sujetos.items()}
-    tope = qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
+    # En 3D basta un paso (COSMOS, época 25: 29.15 / 0.820 contra 29.26 / 0.819 con 2) y tarda casi la mitad; en 2D empeora
+    tope = 1 if is3d else qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"]
 
     def evalua(red):
         device, entrenando, peso = red.alpha.device, red.training, red.alpha.detach().clone()

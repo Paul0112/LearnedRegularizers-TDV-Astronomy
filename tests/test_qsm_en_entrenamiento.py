@@ -61,11 +61,11 @@ def test_evaluation_leaves_the_network_as_it_was():
 
 
 def test_3d_evaluation_equals_the_admm_script():
-    # the same alpha, mu / lambda and lambda * R as qsm_tdv3d.py
+    # the same alpha, mu / lambda and lambda * R as qsm_tdv3d.py, with one step of nmAPG
     red, datos = model(3), subject()
     row = with_fakes(lambda: qsm_tdv3d.evaluador(True, 0.1)(red))
     red.alpha.data += math.log(qsm_tdv3d.LAM)
-    r = qsm_tdv3d.corre(qsm_tdv3d.denoiser_3d(red.eval(), 2, 1e-2, []), datos, "cosmos", qsm_tdv2d.OTHER_3D[0],
+    r = qsm_tdv3d.corre(qsm_tdv3d.denoiser_3d(red.eval(), 1, 1e-2, []), datos, "cosmos", qsm_tdv2d.OTHER_3D[0],
                         0.01 / qsm_tdv3d.LAM, 3, "cpu")
     assert row["qsm/nrmse_cosmos"] == r["nrmse_final"]
 

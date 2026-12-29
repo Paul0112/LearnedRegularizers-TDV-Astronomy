@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The three final 2D checkpoints, in series on GPU 0 / CPUs 0-15,
-# with the training plan of training_bilevel.py (TRAINING_PLAN; ciego_b is the default noise):
+# with the training plan of training_bilevel.py (TRAINING_PLAN; white noise: --noise blind):
 #   ciego_a: sigma uniform in [15, 35]/255 (the noise the denoiser sees in the ADMM, 13-37/255);
 #   ciego_b: sigma uniform in [10, 40]/255 (a wider reference);
 #   fijo:    the authors' fixed noise, with its own Tweedie (same pipeline).
@@ -18,6 +18,6 @@ corre() {  # name, flags
     local rc=$?
     echo "$(date -Is) $n ended (exit $rc)"
 }
-corre ciego_a --sigma_min 15 --sigma_max 35
-corre ciego_b
+corre ciego_a --noise blind --sigma_min 15 --sigma_max 35
+corre ciego_b --noise blind
 corre fijo --noise fixed

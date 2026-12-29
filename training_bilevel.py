@@ -1,7 +1,8 @@
 """
 Bilevel training of the TDV regularizer for denoising, with the training plan for QSM (TRAINING_PLAN
 below): our Tweedie pretraining, the alpha/scale fitting and the staged bilevel phase. With no arguments
-it trains the blind TDV, with sigma uniform in [10, 40]/255 (the final 2D network, ciego_b).
+it trains the blind TDV with the noise of tdv/noise.py: by zones and correlated, sigma log-uniform in [10, 40]/255.
+--noise blind: white noise, one sigma per sample, uniform in [10, 40]/255 (the final 2D network, ciego_b).
 --noise fixed: the authors' fixed noise (sigma 25.5/255).
 """
 
@@ -14,6 +15,7 @@ from tdv.bilevel_training import bilevel_training
 from tdv.datasets import get_dataset
 from tdv.ldm3d import get_ldm3d_train, get_ldm3d_val
 from tdv.model import TDV
+from tdv.noise import rms
 from tdv.operators import get_operator
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 from torchvision.transforms import (
@@ -67,7 +69,7 @@ TRAINING_PLAN = dict(
     stages=((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False)),
     stages_3d=((25, 1e-3, True), (25, 1e-3, False)),  # no third stage: past epoch 25 the QSM got worse (contexto.md)
     val_every_epochs=25,  # bilevel validation (and at the end); the best one is kept
-    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~7 min, about one epoch (the PSNR validation
+    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~4 min, a bit less than one epoch (the PSNR validation
     # takes over an hour). 2D: an epoch lasts under a minute, so only with each validation
     qsm_every_epochs=25,
     qsm_every_epochs_3d=1,
@@ -80,9 +82,10 @@ parser.add_argument("--regularizer_name", type=str, default="TDV")
 # "True"/"False" as text (with type=bool any non-empty text, "False" included, was True)
 parser.add_argument("--load_pretrain", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
 parser.add_argument("--load_parameter_fitting", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
-# blind: sigma uniform per sample in [--sigma_min, --sigma_max]/255 in every phase, lmbd = 1 (R is not
-# told sigma); fixed: the authors' sigma (the operator's, 25.5/255; TRAINING_PLAN["score_sigma"] in the Tweedie)
-parser.add_argument("--noise", choices=("blind", "fixed"), default="blind")
+# zones: noise by zones and correlated (tdv/noise.py), sigma log-uniform in [--sigma_min, --sigma_max]/255; blind: white,
+# sigma uniform per sample in that range. Both in every phase, with lmbd = 1 (R is not told sigma);
+# fixed: the authors' sigma (the operator's, 25.5/255; TRAINING_PLAN["score_sigma"] in the Tweedie)
+parser.add_argument("--noise", choices=("zones", "blind", "fixed"), default="zones")
 parser.add_argument("--sigma_min", type=float, default=10.0)
 parser.add_argument("--sigma_max", type=float, default=40.0)
 parser.add_argument("--seed", type=int, default=0)
@@ -99,7 +102,8 @@ inp = parser.parse_args()
 torch.manual_seed(inp.seed)
 np.random.seed(inp.seed)
 torch.backends.cudnn.benchmark = True
-blind = inp.noise == "blind"
+zones = inp.noise == "zones"
+blind = inp.noise != "fixed"  # sigma changes and R is not told it
 assert not blind or 0 < inp.sigma_min <= inp.sigma_max
 assert inp.regularizer_name == "TDV", "this script trains the TDV only"
 sigma_range = (inp.sigma_min / 255, inp.sigma_max / 255) if blind else None
@@ -108,7 +112,7 @@ problem = inp.problem  # Denoising or Denoising3D
 is3d = problem == "Denoising3D"
 # output names: the noise mode, 3D (with its border cubes) the seed and the version of the plan
 border = f"_border{100 * inp.border_fraction:g}" if inp.border_fraction > 0 else ""
-suffix = ((f"_blind{inp.sigma_min:g}-{inp.sigma_max:g}" if blind else "_fixed") + ("_3d" + border if is3d else "")
+suffix = ((f"_{inp.noise}{inp.sigma_min:g}-{inp.sigma_max:g}" if blind else "_fixed") + ("_3d" + border if is3d else "")
           + f"_seed{inp.seed}_{TRAINING_PLAN['version']}")
 
 hypergradient_computation = inp.hypergradient  # IFT or JFB
@@ -196,7 +200,7 @@ logger.info(f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_para
 
 physics, data_fidelity = get_operator(problem, device)
 # before any training: without the QSM data it fails here. The noise: the root mean square of sigma
-sigma_rms = ((sigma_range[0] ** 2 + sigma_range[0] * sigma_range[1] + sigma_range[1] ** 2) / 3) ** 0.5 if blind else 25.5 / 255
+sigma_rms = rms(sigma_range, zones) if blind else 25.5 / 255
 evaluate_qsm = None if inp.only_pretrain else qsm_tdv3d.evaluador(is3d, sigma_rms)
 
 rotation_flip_transform = Compose(
@@ -270,6 +274,7 @@ elif not load_parameter_fitting:
         TRAINING_PLAN["pretrain_iterations"],
         sigma=TRAINING_PLAN["score_sigma"],
         sigma_range=sigma_range,
+        zones=zones,
         sigma_val=sigma_val,
         lr=TRAINING_PLAN["pretrain_lr"][0],
         lr_end=TRAINING_PLAN["pretrain_lr"][1],
@@ -321,6 +326,7 @@ else:
         validation_epochs=5,
         logger=logger,
         sigma_range=sigma_range,
+        zones=zones,
         sigma_val=sigma_val,
         wandb_run=fit_run,
     )
@@ -357,6 +363,7 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     logger=logger,
     adabelief=TRAINING_PLAN["adabelief"],
     sigma_range=sigma_range,
+    zones=zones,
     sigma_val=sigma_val,
     stages=stages,
     lower_lr_from=int(stage_ends[-2]),

@@ -9,6 +9,7 @@ pyproject.toml, uv.lock        el entorno: dependencias y sus versiones exactas 
 tdv/          la red, el solver y el entrenamiento (del repo original, sólo TDV)
 ddr/          el ADMM de QSM y los cubos 3D (copia recortada de Training-TDV)
 lanzadores/   los .sh que lanzan los entrenamientos en el servidor
+tdv/noise.py  el ruido de entrenamiento, por zonas y correlacionado
 tests/        un archivo por tema; cada uno se corre solo, en CPU
 weights/      los pesos que están en git
 datasets/     BSD68, los scripts que preparan los demás datos y, fuera de git, esos datos

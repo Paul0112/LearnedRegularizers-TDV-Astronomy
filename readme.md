@@ -119,7 +119,12 @@ CUDA_VISIBLE_DEVICES=0 python training_bilevel.py --problem Denoising3D
 
 No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D incluida es la semilla 0).
 
-- `--sigma_min 10 --sigma_max 40`: ruido ciego, σ uniforme por muestra (sobre 255); `--noise fixed`: el ruido fijo de los autores.
+- **Ruido** (`--noise`, entre `--sigma_min 10` y `--sigma_max 40`, sobre 255; la red nunca sabe el σ):
+  - `zones` (por defecto): por zonas y correlacionado, con σ log-uniforme. Imita el error que el denoiser ve en el ADMM; de dónde sale
+    cada número está en `tdv/noise.py`. Todavía no hay una red entrenada así.
+  - `blind`: blanco, un σ uniforme por muestra. Con éste se entrenaron las redes incluidas.
+  - `fixed`: el ruido fijo de los autores.
+- La validación usa siempre ruido blanco con σ 15, 25 y 35: el PSNR se compara entre los tres.
 - `--border_fraction 0.3`: fracción de cubos de borde (3D).
 - `--load_pretrain True`, `--load_parameter_fitting True`: parten de una fase ya hecha.
 - **QSM durante el bilevel:** el ADMM no lineal corre en COSMOS y Sim2 al comenzar y después de cada época en 3D (cada 25 en 2D), con α y μ

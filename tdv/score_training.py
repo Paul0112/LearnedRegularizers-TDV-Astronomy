@@ -5,6 +5,7 @@ from tqdm import tqdm
 from deepinv.loss.metric import PSNR
 import copy
 from . import wandb_min
+from .noise import zone_noise
 from .adabelief import AdaBelief
 
 
@@ -15,6 +16,7 @@ def score_training_iterations(
     iterations,
     sigma=3e-2,  # fixed noise level, used when sigma_range is None
     sigma_range=None,  # (sigma_min, sigma_max): blind sigma, uniform per sample
+    zones=False,  # with sigma_range: the noise of noise.py (zones and correlated) instead of white
     sigma_val=None,  # validation levels (default: [sigma], or the ends and geometric middle of sigma_range)
     lr=4e-4,
     lr_end=None,  # lr at the last iteration (default lr/10, the original's decay)
@@ -122,11 +124,13 @@ def score_training_iterations(
             if isinstance(x, (list, tuple)):
                 x, m = (prep(t) for t in x)
             x = prep(x)
-            if sigma_range is None:
+            if zones:
+                noise = zone_noise(x, sigma_range)
+            elif sigma_range is None:
                 s = torch.full((x.shape[0],), sigma, device=x.device)
             else:
                 s = sigma_range[0] + (sigma_range[1] - sigma_range[0]) * torch.rand(x.shape[0], device=x.device)
-            y = x + s.view(-1, *([1] * (x.ndim - 1))) * torch.randn_like(x)
+            y = x + (noise if zones else s.view(-1, *([1] * (x.ndim - 1))) * torch.randn_like(x))
             if m is not None:
                 y = y * m
             with torch.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=bf16):

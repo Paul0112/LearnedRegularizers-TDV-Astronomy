@@ -49,11 +49,12 @@ def check(problem, stages, lower_lr_from, qsm_every):
     tweedie, fitting, bilevel = calls_of(problem)
     assert tweedie["args"][2] == 50000 and (tweedie["lr"], tweedie["lr_end"]) == (5e-4, 1e-4)
     assert (fitting["mode"], fitting["epochs"], fitting["lr"]) == ("IFT", 5, 0.005)
+    assert tweedie["zones"] and fitting["zones"] and bilevel["zones"]  # the default noise, in every phase
     assert bilevel["stages"] == stages, bilevel["stages"]
     assert bilevel["lower_lr_from"] == lower_lr_from and bilevel["lr"] == 1e-4 and bilevel["mode"] == "JFB"
     assert bilevel["val_every_iterations"] == 25 * 45
     is3d, sigma = bilevel["evaluate_qsm"]
-    assert is3d == (problem == "Denoising3D") and abs(sigma - 700 ** 0.5 / 255) < 1e-9, sigma  # as in NETWORKS
+    assert is3d == (problem == "Denoising3D") and abs(255 * sigma - 23.26) < 0.01, sigma
     assert bilevel["qsm_every_epochs"] == qsm_every and "evaluate_qsm" not in fitting
 
 
