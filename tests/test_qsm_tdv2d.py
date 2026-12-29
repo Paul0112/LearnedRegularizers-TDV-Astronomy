@@ -85,6 +85,26 @@ def test_mu_rule():
     assert abs(q.mu_rule(datos, True) - q.MU_TILDE * 12 / 8 / 100) < 1e-12
 
 
+def test_mu_phase_rule():
+    # a dipole field plus white error of known variance: mu~ = 0.0077 * K^0.67 with K that variance over COSMOS's
+    n = 48
+    k = np.stack(np.meshgrid(*[np.fft.fftfreq(n)] * 3, indexing="ij"))
+    k2 = (k ** 2).sum(0)
+    D = 1 / 3 - k[2] ** 2 / np.where(k2 == 0, 1, k2)
+    D.flat[0] = 0
+    r = np.random.default_rng(0)
+    chi = np.real(np.fft.ifftn(np.fft.fftn(r.normal(size=(n,) * 3)) * np.exp(-k2 * 200)))
+    field = np.real(np.fft.ifftn(D * np.fft.fftn(0.03 * chi / chi.std())))
+    noise = r.normal(size=(n,) * 3)
+    mus = []
+    for K in (4, 16):
+        datos = {"mascara": np.ones((n,) * 3, bool), "kernel": D, "W2": np.ones((n,) * 3),
+                 "phase": field + np.sqrt(K * 3.3206e-6) * noise}
+        mus.append(q.mu_phase_rule(datos, False))
+        assert abs(mus[-1] / (0.0077 * K ** 0.67) - 1) < 0.1, (K, mus[-1])
+    assert abs(mus[1] / mus[0] - 4 ** 0.67) < 0.1
+
+
 def test_mu2_rule():
     # non-linear: 1.5 * the median inside the mask of W^2 with max 1 (the max counts outside the mask too); linear: 1
     W2 = np.ones((4, 4, 2), dtype=np.float32)

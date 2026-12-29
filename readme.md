@@ -103,6 +103,10 @@ Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamiento
 # 2D, corte a corte. Sin --data_model el término de datos es el lineal; sin --targets busca el mejor target contra la referencia
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --data_model nonlinear --targets 0.0424
 
+# 2D sin ajustar nada por sujeto: α fijo y μ̃ calculado desde la fase (constantes medidas con la red de los autores)
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt \
+    --data_model nonlinear --alphas 3.46 --mu_phase
+
 # 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
 ```

@@ -105,6 +105,32 @@ def mu_rule(datos, nonlinear):
     return MU_TILDE * float(W2[datos["mascara"].astype(bool)].mean())
 
 
+def mu_phase_rule(datos, nonlinear):
+    """mu without the reference: mu~ = 0.0077 * K^0.67, with K the variance of the error of the phase over that of
+    COSMOS. A dipole field has almost no energy in the cone of the dipole and white error puts there the cone's share
+    of k-space (21.7 %), so the energy of W * phase in the cone, minus what a Tikhonov field leaks into it, gives the
+    error. Measured with the authors' network and alpha 3.46, on COSMOS with 1-8 times its error; each network needs
+    its own alpha and constant: with the blind one the search (which sees the reference) gives a better XSIM, so this
+    is off by default. In vivo the error is not white and this does not fix it."""
+    M, D = datos["mascara"].astype(bool), datos["kernel"].astype(np.float64)
+    W2, phase = datos["W2"].astype(np.float64), datos["phase"].astype(np.float64)
+    W = np.sqrt(W2)
+    cone = np.abs(D) < qsm3d.UMBRAL_CONO
+    cone.flat[0] = False  # k = 0: the mean is not dipolar
+
+    def share(v):  # of the energy of v, in the cone
+        E = np.abs(np.fft.fftn(v)) ** 2
+        E.flat[0] = 0
+        return E[cone].sum() / E.sum()
+
+    chi = np.real(np.fft.ifftn(D * np.fft.fftn(W2 * M * phase) / (D * D + 0.008)))  # Tikhonov
+    leak = share(W * M * np.real(np.fft.ifftn(D * np.fft.fftn(M * chi))))
+    error = (share(W * M * phase) - leak) / (0.217 - leak) * float(((W * phase)[M] ** 2).mean())
+    if error <= 0:
+        raise ValueError("no error left in the cone after the leak: give mu with --mu")
+    return mu_rule(datos, nonlinear) / MU_TILDE * 0.0077 * (error / 3.3206e-6) ** 0.67
+
+
 def mu2_rule(datos, nonlinear):
     """Weight of the data split. It does not move the fixed points, only how fast they are reached. Non-linear: 1.5 *
     median of W^2 (max 1) in the mask, 0.10 in COSMOS and 0.23 in Sim2; with 1 COSMOS needs 4 times the
@@ -170,7 +196,7 @@ def reusable_nrmse(row, iters, nonlinear, nmapg_cap):
 def run_subject(a, regularizer, subject, device):
     datos = load_subject(subject)
     nonlinear = a.data_model == "nonlinear"
-    mu = a.mu if a.mu is not None else mu_rule(datos, nonlinear)
+    mu = a.mu if a.mu is not None else (mu_phase_rule if a.mu_phase else mu_rule)(datos, nonlinear)
     # datos_modelo and fase_por_ppm are Training-TDV's names ("nolineal" is its value)
     extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
     extra_admm["mu2"] = mu2_rule(datos, nonlinear)
@@ -306,6 +332,9 @@ def main():
                         "that gives that alpha in this subject")
     p.add_argument("--search_start", type=float, default=DEFAULT_TARGET,
                    help="start target of the pattern search (default mode)")
+    p.add_argument("--mu_phase", action="store_true",
+                   help="mu from the error of the phase, without the reference (mu_phase_rule); with --alphas 3.46 "
+                        "and the authors' network nothing is tuned per subject")
     p.add_argument("--mu", type=float, default=None, help="override the mu rule")
     p.add_argument("--output", type=Path, default=OUTPUT)
     p.add_argument("--save_chi", type=Path, default=CHI_DIR,
