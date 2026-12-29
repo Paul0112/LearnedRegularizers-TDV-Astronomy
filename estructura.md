@@ -10,7 +10,7 @@ ddr/          el ADMM de QSM y los cubos 3D (copia recortada de Training-TDV)
 lanzadores/   los .sh que lanzan los entrenamientos en el servidor
 tests/        un archivo por tema; cada uno se corre solo, en CPU
 weights/      los pesos que están en git
-dataset/      BSD68, las 68 imágenes de prueba
+dataset/      BSD68, los scripts que preparan los demás datos y, fuera de git, esos datos
 resultados/   lo que escribe una corrida; no está en git
 ```
 

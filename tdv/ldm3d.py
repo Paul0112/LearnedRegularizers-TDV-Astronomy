@@ -1,6 +1,6 @@
 """
 3D brain T1 cubes (LDM-100k volumes keep the skull; separate brain masks) for the Denoising3D problem. The data code is
-ddr/data3d.py; here only the glue. The volumes are read from TRAINING_TDV/datasets/ldm100k3d.
+ddr/data3d.py; here only the glue. The volumes are read from dataset/ldm100k3d.
 """
 
 import os
@@ -11,8 +11,9 @@ import torch
 
 from ddr import data3d
 
-TRAINING_TDV = Path(os.environ.get("TRAINING_TDV", Path.home() / "Documents/Training-TDV"))
-ROOT = TRAINING_TDV / "datasets/ldm100k3d"
+# TDV_DATASET: the data folder, if it is not the repo's dataset/
+DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parents[1] / "dataset"))
+ROOT = DATASET / "ldm100k3d"
 
 
 def _subjects(list_file):

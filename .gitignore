@@ -170,3 +170,10 @@ wandb/
 # everything a run writes but the weights: metrics (.jsonl), reconstructions (.npz) and logs
 resultados/
 *.err
+
+# datos de dataset/ (~142 GB): sólo BSD68, el README y los scripts están en git
+dataset/ldm100k3d/
+dataset/shi2022/
+dataset/qsm_challenge2016/
+dataset/qsm_cosmos/
+dataset/qsm_sim2_me/

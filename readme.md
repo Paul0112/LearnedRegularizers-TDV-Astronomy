@@ -65,14 +65,14 @@ source .venv/bin/activate
 
 ## Datos
 
-BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás no están en git: se leen de
-`$TRAINING_TDV/datasets/` (por defecto `~/Documents/Training-TDV/datasets/`) y los scripts que los preparan están en
-[Training-TDV](https://github.com/CIB-UC-QSM/Training-TDV).
+BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás van en `dataset/` y no están en git
+(~142 GB); `TDV_DATASET` apunta a otra carpeta. Qué trae cada uno y cómo se rehace: [`dataset/README.md`](dataset/README.md).
 
-| Carpeta | Uso |
+| Carpeta de `dataset/` | Uso |
 |---|---|
 | `ldm100k3d/` | entrenamiento 3D: volúmenes T1 y máscaras de cerebro |
-| `qsm_cosmos/`, `qsm_sim2_me/` | sujetos COSMOS y Sim2 del ADMM |
+| `qsm_cosmos/`, `qsm_sim2_me/` | sujetos simulados COSMOS y Sim2 del ADMM |
+| `shi2022/`, `qsm_challenge2016/` | susceptibilidad in vivo: 8 sujetos y 1; se cargan desde Python, `qsm_tdv2d.py` y `qsm_tdv3d.py` no los usan todavía |
 
 ## Entrenar
 

@@ -37,8 +37,8 @@ from tdv.model import TDV, k1_norm_for
 from tdv.nmAPG import reconstruct_nmAPG
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
-# only the data: datasets/qsm_cosmos and datasets/qsm_sim2_me
-TRAINING_TDV = Path(os.environ.get("TRAINING_TDV", Path.home() / "Documents/Training-TDV"))
+# qsm_cosmos and qsm_sim2_me are read from here (TDV_DATASET: another data folder)
+DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parent / "dataset"))
 # Everything a run writes goes under RESULTS (git ignores it): one JSON line per reconstruction in OUTPUT
 # and the reported chi as .npz in CHI_DIR. qsm_tdv3d.py writes next to them.
 RESULTS = Path("resultados")
@@ -76,9 +76,9 @@ DEFAULT_TARGET = 0.03 * 2 ** 0.5
 
 def load_subject(name):
     if name == "cosmos":
-        return qsm3d.carga_cosmos(TRAINING_TDV / "datasets/qsm_cosmos", mascara="desafio")
+        return qsm3d.carga_cosmos(DATASET / "qsm_cosmos", mascara="desafio")
     if name == "sim2":
-        return qsm3d.carga_sim2(TRAINING_TDV / "datasets/qsm_sim2_me")
+        return qsm3d.carga_sim2(DATASET / "qsm_sim2_me")
     raise ValueError(name)
 
 
