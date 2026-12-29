@@ -70,7 +70,7 @@ def test_plan_2d():
 
 def test_plan_3d():
     # author, 29-12: 25 epochs in bf16 + 25 in TF32 with the lr decaying over them; no third stage
-    check("Denoising3D", [(1125, 1e-3, True), (2250, 1e-3, False)], 1125, 1)
+    check("Denoising3D", [(1125, 1e-3, True), (2250, 1e-3, False)], 1125, 5)
 
 
 if __name__ == "__main__":

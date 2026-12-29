@@ -30,7 +30,7 @@ Dónde va cada cosa:
 | `priors/tdv/`, `priors/`, `evaluation/`, `operators/`, `training_methods/`, `training_methods/utils/` y el código de `dataset/` | `tdv/`, un archivo por módulo | Eran siete carpetas de uno o dos archivos: la forma del repo original, que tenía muchos regularizadores |
 | `operators/settings.py` | `tdv/operators.py` | El nombre dice lo que tiene |
 | `get_dataset` en `dataset/__init__.py` | al final de `tdv/datasets.py` | Queda junto a las clases que usa |
-| `entrenamiento_final/lanza.sh`, `entrenamiento_3d/lanza_{pretrain,bilevel}.sh` | `lanzadores/lanza_2d.sh`, `lanza_3d_pretrain.sh`, `lanza_3d_bilevel.sh` | Una sola carpeta para los `.sh` |
+| `entrenamiento_final/lanza.sh`, `entrenamiento_3d/lanza_{pretrain,bilevel}.sh` | `lanzadores/lanza_2d.sh`, `lanza_3d.sh`, `lanza_3d_bilevel.sh` | Una sola carpeta para los `.sh` |
 | `RECIPE` en `training_bilevel.py` más `hyperparameters/` | `TRAINING_PLAN`, la pauta de entrenamiento, al comienzo de `training_bilevel.py` | Los lr y el Jacobiano vivían en otro archivo |
 | `resultados_qsm/`, `reconstrucciones_qsm/`, `admm_3d.jsonl`, `admm_3d_chi/`, `log_training_*.log` en la raíz, `savings/`, logs en `entrenamiento_*/` | `resultados/`: `qsm_2d.jsonl`, `qsm_3d.jsonl`, `logs/`, `denoising/`; las χ, en `reconstrucciones/<sujeto>/<red>/` | Métricas y logs en un lugar; las χ, por sujeto |
 | `dataset/` | `datasets/` | Junto a BSD68 van ahora los demás datos y sus lectores |

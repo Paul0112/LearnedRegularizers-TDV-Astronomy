@@ -75,10 +75,9 @@ TRAINING_PLAN = dict(
     val_every_epochs_3d=5,
     val_volumes_3d=3,
     val_tol_3d=1e-3,
-    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~4 min, a bit less than one epoch.
-    # 2D: an epoch lasts under a minute, so only with each validation
+    # ADMM on COSMOS and Sim2 during the bilevel, only reported: with each validation. 3D: ~4 min
     qsm_every_epochs=25,
-    qsm_every_epochs_3d=1,
+    qsm_every_epochs_3d=5,
 )
 
 parser = argparse.ArgumentParser(description="Choosing evaluation setting")
