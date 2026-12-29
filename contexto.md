@@ -16,7 +16,8 @@ Salvo que la fila diga otra cosa: ADMM rápido (2 pasos de nmAPG por vuelta; 120
 | Cubos de borde (30 %) | COSMOS · no lineal · 3D, época 50 | 29.50 / 0.817 contra 30.33 / 0.810 sin ellos, y no supera a la época 25: no concluyente | la mejora no está en el borde |
 | Bilevel 3D largo | entrenamiento 3D | saltos del gradiente en las épocas 119, 126, 243 y 257; se recupera solo | causa sin aislar |
 | nmAPG sin tope en el ADMM | COSMOS · no lineal, sin tope · 2D de los autores | oscila: 28.18 / 0.812 en 63 min | subproblema no convexo (medido); que sea la causa, hipótesis |
-| Tope de 1 paso | COSMOS · no lineal | en 2D (red de los autores) empeora: 28.53 / 0.803 contra 26.82 / 0.828. En 3D da lo mismo en la mitad del tiempo: 29.15 / 0.820 en 123 s | — |
+| Tope de 1 paso | COSMOS · no lineal | en 2D (red de los autores) empeora: 28.53 / 0.803 contra 26.82 / 0.828. En 3D da lo mismo en la mitad del tiempo: 29.15 / 0.820 en 123 s; en Sim2 3D, 36.18 / 0.793 contra 36.97 / 0.795 con 2. **Default del 3D** | — |
+| 3D sin clipping | Sim2 · no lineal, tope 1 · 3D época 25, α 5.64 | empeora al iterar: 36.07 / 0.822 contra 33.23 / 0.828 con clipping (COSMOS 29.72 / 0.814 contra 29.29 / 0.816) | la red aplasta la calcificación (41 vóxeles): ahí cae el 70 % del aumento del error. μ₂, tope, μ y λ no lo arreglan |
 | Búsqueda de línea con reintentos | COSMOS · no lineal · 2D de los autores y 3D | hasta 150 por paso, sin ganancia | cerca de converger, el descenso pedido es menor que el redondeo |
 | μ₂ = 0.1 fijo | no lineal · 2D de los autores | rápido en COSMOS, diverge en Sim2 | depende de W²: por eso `mu2_rule` |
 | QSM directo, sin ADMM | COSMOS · no lineal · 2D de los autores | 27.94 / 0.825 contra 26.90 / 0.828 del ADMM con tope 10 | cae en otro punto estacionario |
