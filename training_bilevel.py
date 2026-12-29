@@ -1,7 +1,7 @@
 """
 Bilevel training of the TDV regularizer for denoising, with the training plan for QSM (TRAINING_PLAN
 below): our Tweedie pretraining, the alpha/scale fitting and the staged bilevel phase. With no arguments
-it trains the blind TDV with the noise of tdv/noise.py: by zones and correlated, sigma log-uniform in [10, 40]/255 (3D: [5, 25]).
+it trains the blind TDV with the noise of tdv/noise.py: by zones and correlated, sigma log-uniform in [10, 40]/255 (3D: [15, 50]).
 --noise blind: white noise, one sigma per sample, uniform in [10, 40]/255 (the final 2D network, ciego_b).
 --noise fixed: the authors' fixed noise (sigma 25.5/255).
 """
@@ -46,7 +46,9 @@ TRAINING_PLAN = dict(
     version="r2",  # tag in the output names
     adabelief=True,  # optimizer of the fitting and the bilevel (False: Adam)
     sigma_range=(10, 40),  # training noise (0-255) with --noise zones and blind; --sigma_min and --sigma_max override it
-    sigma_range_3d=(5, 25),  # in the 3D ADMM (alpha 1.73) the network sees 6 to 13
+    # In the 3D ADMM (alpha 5.64 and clipping) the network sees 36 to 58 in COSMOS and 12 to 50 in Sim2 (p5 to p95, epoch 25).
+    # Not lower: R cannot adapt its strength to sigma, and the best one grows as sigma^2
+    sigma_range_3d=(15, 50),
     sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and every noise mode
     # 1. Tweedie pretraining (bf16 score step, batch 16): fixed in steps, not epochs (it only sets a stable
     # starting scale; the loss plateaus at ~50k steps). The lr decays to the bilevel's starting lr.

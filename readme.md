@@ -122,7 +122,7 @@ CUDA_VISIBLE_DEVICES=0 python training_bilevel.py --problem Denoising3D
 
 No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D incluida es la semilla 0).
 
-- **Ruido** (`--noise`, σ sobre 255: de 10 a 40 en 2D y de 5 a 25 en 3D; se cambia con `--sigma_min` y `--sigma_max`; la red nunca sabe el σ):
+- **Ruido** (`--noise`, σ sobre 255: de 10 a 40 en 2D y de 15 a 50 en 3D; se cambia con `--sigma_min` y `--sigma_max`; la red nunca sabe el σ):
   - `zones` (por defecto): por zonas y correlacionado, con σ log-uniforme. Imita el error que el denoiser ve en el ADMM; de dónde sale
     cada número está en `tdv/noise.py`. Todavía no hay una red entrenada así.
   - `blind`: blanco, un σ uniforme por muestra. Con éste se entrenaron las redes incluidas.
