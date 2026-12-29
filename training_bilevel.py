@@ -48,7 +48,6 @@ TRAINING_PLAN = dict(
     sigma_range=(10, 40),  # training noise (0-255) with --noise zones and blind; --sigma_min and --sigma_max override it
     sigma_range_3d=(5, 25),  # in the 3D ADMM (alpha 1.73) the network sees 6 to 13
     sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and every noise mode
-    sigma_val_3d=(5, 15, 25),  # inside the training range: the best network is chosen by their mean PSNR
     # 1. Tweedie pretraining (bf16 score step, batch 16): fixed in steps, not epochs (it only sets a stable
     # starting scale; the loss plateaus at ~50k steps). The lr decays to the bilevel's starting lr.
     pretrain_iterations=50000,
@@ -118,7 +117,7 @@ blind = inp.noise != "fixed"  # sigma changes and R is not told it
 assert not blind or 0 < inp.sigma_min <= inp.sigma_max
 assert inp.regularizer_name == "TDV", "this script trains the TDV only"
 sigma_range = (inp.sigma_min / 255, inp.sigma_max / 255) if blind else None
-sigma_val = [s / 255 for s in TRAINING_PLAN["sigma_val_3d" if is3d else "sigma_val"]]
+sigma_val = [s / 255 for s in TRAINING_PLAN["sigma_val"]]
 problem = inp.problem  # Denoising or Denoising3D
 # output names: the noise mode, 3D (with its border cubes) the seed and the version of the plan
 border = f"_border{100 * inp.border_fraction:g}" if inp.border_fraction > 0 else ""

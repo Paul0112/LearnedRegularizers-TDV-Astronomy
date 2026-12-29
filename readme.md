@@ -126,7 +126,7 @@ No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D inc
     cada número está en `tdv/noise.py`. Todavía no hay una red entrenada así.
   - `blind`: blanco, un σ uniforme por muestra. Con éste se entrenaron las redes incluidas.
   - `fixed`: el ruido fijo de los autores.
-- La validación usa siempre ruido blanco con σ 15, 25 y 35 (3D: 5, 15 y 25): el PSNR se compara entre los tres.
+- La validación usa siempre ruido blanco con σ 15, 25 y 35: el PSNR se compara entre los tres.
 - `--border_fraction 0.3`: fracción de cubos de borde (3D).
 - `--load_pretrain True`, `--load_parameter_fitting True`: parten de una fase ya hecha.
 - **QSM durante el bilevel:** el ADMM no lineal corre en COSMOS y Sim2 al comenzar y cada 5 épocas en 3D (cada 25 en 2D), con α y μ
