@@ -4,8 +4,10 @@ CPU tests of the QSM wrapper (qsm_tdv2d.py). Run from the repository root:
     CUDA_VISIBLE_DEVICES="" taskset -c 16-31 .venv/bin/python tests/test_qsm_tdv2d.py
 """
 
+import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -31,14 +33,46 @@ def volume():
     return (0.5 + 0.3 * torch.randn(40, 40, 6, generator=g)).clamp(min=0) * mask, mask
 
 
+@contextmanager
+def replaced(*changes):
+    """(object, name, new value) while the block runs."""
+    before = [(o, n, getattr(o, n)) for o, n, _ in changes]
+    try:
+        for o, n, f in changes:
+            setattr(o, n, f)
+        yield
+    finally:
+        for o, n, f in before:
+            setattr(o, n, f)
+
+
+def test_denoiser_keeps_every_voxel_in_place():
+    # with a solver that returns its input, the denoiser is the identity: slices, crop and axes go back where they were
+    v = torch.zeros(50, 44, 9)
+    v[20:29, 18:24, 2:7] = 1 + torch.rand(9, 6, 5, generator=torch.Generator().manual_seed(0))
+    v[:, :, 4] = 0  # an empty slice between slices with brain
+    sizes = []
+
+    def identity(y, *a, **k):
+        assert k["max_ls"] == 1  # author, 29-12: always the fast ADMM, a single trial per line search
+        sizes.append(y.shape)
+        return y.clone(), {"steps": 0, "converged": torch.ones(len(y), dtype=torch.bool)}
+
+    with replaced((q, "reconstruct_nmAPG", identity)):
+        assert torch.equal(q.variational_denoiser(None, 2, 1e-2, [])(v), v)
+    assert sizes == [(4, 1, 9 + 2 * q.CROP_MARGIN, 6 + 2 * q.CROP_MARGIN)]
+
+
 def test_denoiser_empty_slices_determinism_and_log():
     # slices without brain stay 0, two fresh denoisers agree exactly, the log has one entry per call
+    # (in fp32: the CPU emulates bf16, ~20 times slower)
     v, _ = volume()
-    log = []
-    d = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, log)
-    out1 = d(v)
-    d(v)  # warm-started second call
-    out2 = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, [])(v)
+    log, solve = [], q.reconstruct_nmAPG
+    with replaced((q, "reconstruct_nmAPG", lambda *a, **k: solve(*a, **{**k, "bf16": False}))):
+        d = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, log)
+        out1 = d(v)
+        d(v)  # warm-started second call
+        out2 = q.variational_denoiser(q.load_tdv(str(WEIGHTS), "cpu"), 25, 1e-3, [])(v)
     assert out1.shape == v.shape
     assert torch.count_nonzero(out1[:, :, 0]) == 0 and torch.count_nonzero(out1[:, :, 5]) == 0
     assert out1[:, :, 1:5].abs().sum() > 0
@@ -159,11 +193,6 @@ def test_mu2_rule():
     assert q.mu2_rule(datos, False) == 1.0
 
 
-def test_fast_admm_in_both_models():
-    # author, 29-12: always the fast ADMM (it replaces the cap of 10 steps of 23-12)
-    assert q.NMAPG_MAX_ITER == {"linear": 2, "nonlinear": 2} and q.NMAPG_MAX_LS == 1
-
-
 def test_max_ls_caps_the_energies():
     # a condition that never holds (an energy that grows at every call): max_ls trials per line search; the default is 150
     from tdv.nmAPG import nmAPG
@@ -209,8 +238,9 @@ def test_rows_reused_only_with_the_same_nmapg_cap():
     assert q.reusable_nrmse(old, 300, True, 10) is None
 
 
-def test_100_iterations_without_early_stop_nonlinear_by_default():
-    # both data models run the 100 iterations: the linear one used to stop after two NRMSE rises, a transient in Sim2
+def run_main(*args):
+    """q.main() on a small random subject with the identity as network and at most 2 ADMM iterations: the arguments of
+    every admm_wtdv call and the rows written."""
     rng = np.random.default_rng(0)
     chi = rng.normal(0, 0.03, (16, 16, 16)).astype(np.float32)
     datos = q.qsm3d.prepara_datos(chi, np.full(chi.shape, 0.3), np.ones(chi.shape), chi, np.ones(chi.shape, bool))
@@ -220,25 +250,46 @@ def test_100_iterations_without_early_stop_nonlinear_by_default():
         calls.append(kw)
         return admm(denoisers, datos, **{**kw, "max_iter": min(kw["max_iter"], 2)})
 
-    changes = [(q, "load_tdv", lambda *a: None), (q, "load_subject", lambda s: datos), (q.qsm3d, "admm_wtdv", spy),
-               (q, "variational_denoiser", lambda r, m, t, log: lambda v: log.append({"iters": 1, "converged": True}) or v)]
-    before = [(o, n, getattr(o, n)) for o, n, _ in changes]
-    argv = sys.argv
-    try:
-        for o, n, f in changes:
-            setattr(o, n, f)
-        for extra in ([], ["--data_model", "linear"]):
-            calls.clear()
-            with tempfile.TemporaryDirectory() as d:
-                sys.argv = ["qsm_tdv2d.py", "--subject", "cosmos", "--targets", "0.04", "--output", f"{d}/x.jsonl",
-                            "--save_chi", d, *extra]
-                q.main()
-            assert calls[-1]["max_iter"] == 100 and not calls[-1].get("subidas_para_cortar")
-            assert calls[-1].get("datos_modelo", "lineal") == ("lineal" if extra else "nolineal")
-    finally:
-        sys.argv = argv
-        for o, n, f in before:
-            setattr(o, n, f)
+    def denoiser(regularizer, max_iter, tol, log):
+        calls.append({"nmapg_max_iter": max_iter})
+        return lambda v: log.append({"iters": 1, "converged": True}) or v
+
+    with tempfile.TemporaryDirectory() as d, replaced(
+            (q, "load_tdv", lambda *a: None), (q, "load_subject", lambda s: datos), (q.qsm3d, "admm_wtdv", spy),
+            (q, "variational_denoiser", denoiser),
+            (sys, "argv", ["qsm_tdv2d.py", "--subject", "cosmos", "--output", f"{d}/x.jsonl", "--save_chi", d, *args])):
+        q.main()
+        return calls, [json.loads(line) for line in Path(f"{d}/x.jsonl").read_text().splitlines()]
+
+
+def test_100_iterations_without_early_stop_nonlinear_by_default():
+    # both data models run the 100 iterations: the linear one used to stop after two NRMSE rises, a transient in Sim2.
+    # Author, 29-12: always the fast ADMM, 2 nmAPG steps per call
+    for extra in ([], ["--data_model", "linear"]):
+        calls, _ = run_main("--targets", "0.04", *extra)
+        assert calls[-1]["max_iter"] == 100 and not calls[-1].get("subidas_para_cortar")
+        assert calls[-1].get("datos_modelo", "lineal") == ("lineal" if extra else "nolineal")
+        assert calls[-2] == {"nmapg_max_iter": 2}
+
+
+def test_alphas_and_targets_reach_the_admm():
+    # --alphas: the ADMM runs with exactly that alpha; --targets: with the alpha of the linear ADMM at that target
+    for model in ("nonlinear", "linear"):
+        _, rows = run_main("--alphas", "2.5,5", "--data_model", model)
+        assert np.allclose([r["alpha"] for r in rows], [2.5, 5], rtol=1e-4), (model, [r["alpha"] for r in rows])
+    alphas = [run_main("--targets", "0.04", "--data_model", m)[1][0]["alpha"] for m in ("nonlinear", "linear")]
+    assert abs(alphas[0] / alphas[1] - 1) < 1e-4, alphas
+
+
+def test_search_finds_the_minimum():
+    # a parabola in log(target): the vertex, from a start on either side
+    for best in (0.02, 0.05, 0.13):
+        f = lambda t: 27 + 200 * np.log2(t / best) ** 2
+        assert abs(q.search(f, 0.05) / best - 1) < 1e-6, best
+    # a flat one: the best of the points evaluated is enough (a gain below SEARCH_GAIN_PP is not worth a run)
+    seen = {}
+    t = q.search(lambda t: seen.setdefault(t, 27 + 0.5 * np.log2(t / 0.055) ** 2), 0.05)
+    assert seen[t] == min(seen.values()) and len(seen) == 3
 
 
 if __name__ == "__main__":
