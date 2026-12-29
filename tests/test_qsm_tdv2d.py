@@ -86,8 +86,8 @@ def test_mu_rule():
     assert abs(q.mu_rule(datos, True) - q.MU_TILDE * 12 / 8 / 100) < 1e-12
 
 
-def test_mu_phase_rule():
-    # a dipole field plus white error of known variance: mu~ = 0.0077 * K^0.67 with K that variance over COSMOS's
+def test_mu_from_phase():
+    # a dipole field plus white error of known variance: mu = (alpha / sigma)^2 * mean(W^2 * error^2)
     n = 48
     k = np.stack(np.meshgrid(*[np.fft.fftfreq(n)] * 3, indexing="ij"))
     k2 = (k ** 2).sum(0)
@@ -97,13 +97,54 @@ def test_mu_phase_rule():
     chi = np.real(np.fft.ifftn(np.fft.fftn(r.normal(size=(n,) * 3)) * np.exp(-k2 * 200)))
     field = np.real(np.fft.ifftn(D * np.fft.fftn(0.03 * chi / chi.std())))
     noise = r.normal(size=(n,) * 3)
-    mus = []
-    for K in (4, 16):
-        datos = {"mascara": np.ones((n,) * 3, bool), "kernel": D, "W2": np.ones((n,) * 3),
-                 "phase": field + np.sqrt(K * 3.3206e-6) * noise}
-        mus.append(q.mu_phase_rule(datos, False))
-        assert abs(mus[-1] / (0.0077 * K ** 0.67) - 1) < 0.1, (K, mus[-1])
-    assert abs(mus[1] / mus[0] - 4 ** 0.67) < 0.1
+    for std in (0.004, 0.008):
+        datos = {"mascara": np.ones((n,) * 3, bool), "kernel": D, "W2": np.full((n,) * 3, 4.0), "phase": field + std * noise}
+        mu = q.mu_from_phase(datos, False, 3.0, 0.1)
+        assert abs(mu / ((3.0 / 0.1) ** 2 * 4 * std ** 2) - 1) < 0.15, (std, mu)
+        assert np.isclose(q.mu_from_phase(datos, True, 3.0, 0.1), mu / 4)  # the non-linear term uses W^2 / max
+
+
+def test_default_mode_takes_alpha_from_the_network_and_mu_from_the_phase():
+    from argparse import Namespace
+    assert Path(q.DEFAULT_WEIGHTS).name in q.NETWORKS
+    before = q.mu_from_phase, q.mu_rule
+    q.mu_from_phase, q.mu_rule = lambda d, nl, alpha, sigma: ("phase", alpha, sigma), lambda d, nl: "fixed"
+    try:
+        def pick(weights=q.DEFAULT_WEIGHTS, **kw):
+            a = dict(weights=weights, mu=None, search=False, targets=None, alphas=None)
+            return q.pick_alpha_mu(Namespace(**{**a, **kw}), None, True)
+        for name, (alpha, sigma) in q.NETWORKS.items():
+            assert pick("x/" + name) == (str(alpha), ("phase", alpha, sigma))
+            assert pick("x/" + name, mu=0.1) == (str(alpha), 0.1)
+        assert pick(search=True) == pick(targets="0.04") == (None, "fixed")
+        assert pick(alphas="3") == ("3", "fixed") and pick(alphas="3", mu=0.1) == ("3", 0.1)
+        try:
+            pick("x/another.pt")
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a network that is not in NETWORKS must not run with the constants of another")
+    finally:
+        q.mu_from_phase, q.mu_rule = before
+
+
+def test_3d_takes_the_same_defaults():
+    # --weights and --subject are enough if the network is in NETWORKS; another one has to give --alpha
+    import qsm_tdv3d as q3
+    before = q.NETWORKS, q.mu_from_phase, q.mu_rule
+    q.NETWORKS, q.mu_from_phase, q.mu_rule = {"r.pt": (1.5, 0.1)}, lambda d, nl, al, s: al + s, lambda d, nl: "fixed"
+    try:
+        assert q3.alpha_y_mu("x/r.pt", None, None, 0.125, None) == (1.5, 1.6 / 0.125)  # lam * mu is the formula
+        assert q3.alpha_y_mu("x/r.pt", None, 0.2, 0.125, None) == (1.5, 0.2)
+        assert q3.alpha_y_mu("x/otra.pt", 2.0, None, 0.125, None) == (2.0, "fixed")
+        try:
+            q3.alpha_y_mu("x/otra.pt", None, None, 0.125, None)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a network that is not in NETWORKS must ask for --alpha")
+    finally:
+        q.NETWORKS, q.mu_from_phase, q.mu_rule = before
 
 
 def test_mu2_rule():
@@ -149,8 +190,8 @@ def test_outputs_under_one_folder():
     assert q.OUTPUT.parent == q3.SALIDA.parent == q.RESULTS
     assert q.CHI_DIR == Path("reconstrucciones")
     assert q.chi_folder(q.CHI_DIR, "sim2", "red|a") == Path("reconstrucciones/sim2/red/a")
-    assert q3.archivo_chi("w/red.pt", "cosmos", 2.45, 0.008, 0.125, 100) == Path(
-        "reconstrucciones/cosmos/red/a2.45_mut0.008_lam0.125_it100.npz")
+    assert q3.archivo_chi("w/red.pt", "cosmos", 2.45, 0.00056147, 0.125, 100) == Path(
+        "reconstrucciones/cosmos/red/a2.45_mu0.0005615_lam0.125_it100.npz")
     ignored = (ROOT / ".gitignore").read_text().splitlines()
     assert f"{q.RESULTS}/" in ignored and f"{q.CHI_DIR}/" in ignored
 

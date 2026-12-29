@@ -19,10 +19,21 @@ frecuencias, así que la inversión necesita un regularizador R:
 
 | Símbolo | En el código | Qué es |
 |---|---|---|
-| α | `--alpha` (3D); `--targets` o `--alphas` (2D) | Lleva χ, en ppm, a la escala de entrada de la red: v = α·M·χ. Con un *target*, α = target / desviación estándar de χ₀ en la máscara |
-| μ, μ̃ | `--mu` (2D), `--mu_tilde` (3D) | Peso del prior en el ADMM: μ = μ̃ · media de W² en la máscara. Por defecto μ̃ = 0.008 |
-| λ | `--lam` (3D) | Multiplica a R. La *fuerza* del prior es λ·μ̃ |
+| α | `--alpha` | Lleva χ, en ppm, a la escala de entrada de la red: v = α·M·χ. Por defecto, el de la red. En 2D, `--targets` lo da como α · desviación estándar de χ₀ en la máscara |
+| μ | `--mu` | Peso del prior en el ADMM. Por defecto sale de la red y de la fase del sujeto (abajo, «α y μ»); si se da α a mano o con `--search`, μ = 0.008 · media de W² en la máscara |
+| μ₂ | — | Peso del término de datos en el ADMM; sólo cambia la rapidez. No lineal: 1.5 · mediana de W² en la máscara |
+| λ | `--lam` (3D) | Multiplica a R. 1 en 2D; en 3D, 0.125 por defecto, y el μ de la fórmula se divide por λ |
 | α y s de la red | `alpha` y `scale` en los pesos | Dos escalares aprendidos, R̃(x) = e^(α − 2s)·R(e^s·x). No son el α del ADMM |
+
+### α y μ
+
+1. **Por red:** un α fijo. En la red 2D nuestra, α = 3.46, con χ en ppm.
+2. **Por sujeto:** μ = (α / σ)² · media(W² · e²). σ es el ruido con que se entrenó la red (26.5/255 en la nuestra) y e, el error de
+   la fase en ppm, que se estima sin referencia con su energía en el cono del dipolo.
+3. **ADMM:** recibe ese α y ese μ. Término de datos no lineal, 2 pasos de nmAPG y 100 vueltas para todos los sujetos.
+
+El α se eligió con COSMOS y Sim2, así que falta comprobarlo en un sujeto independiente. No está probado in vivo. En 3D el α está midiéndose:
+mientras no esté en `NETWORKS`, `qsm_tdv3d.py` pide `--alpha`; con `--alpha 2.45` usa lo de la fila 3D de abajo.
 
 Las métricas son NRMSE (%, menor es mejor) y XSIM (de 0 a 1, mayor es mejor), siempre juntas.
 
@@ -32,18 +43,20 @@ COSMOS y Sim2 son sujetos simulados con referencia. NRMSE % / XSIM, un sujeto y 
 
 Común a las tres redes: término de datos no lineal y el ADMM del código (2 pasos de nmAPG por vuelta, 120 vueltas,
 μ₂ = 1.5 × mediana de W²: 0.10 en COSMOS y 0.23 en Sim2). El código hace ahora 100
-vueltas: cambia ≤ 0.14 puntos de NRMSE. α, μ̃ y λ se eligieron mirando la referencia: son cotas optimistas.
+vueltas: cambia ≤ 0.14 puntos de NRMSE. α, μ y λ se eligieron mirando la referencia: son cotas
+optimistas. En la fila «por defecto» sólo α, que es el mismo en los dos sujetos.
 
-| Red | α | μ̃ | λ | COSMOS | Sim2 |
+| Red | α | μ / media de W² | λ | COSMOS | Sim2 |
 |---|---|---|---|---|---|
 | 2D de los autores (ruido fijo) | 3.46 en COSMOS, 3.39 en Sim2 (target 0.0424) | 0.008 en COSMOS, 0.016 en Sim2 | 1 | 26.82 / 0.828 | 31.22 / 0.867 |
 | 2D nuestra (ciega σ 10–40, `…seed0_r2.pt`) | 4.89 en COSMOS, 2.39 en Sim2 (el mejor target de cada sujeto) | 0.008 | 1 | 27.26 / 0.835 | 32.92 / 0.846 |
+| 2D nuestra, **por defecto**: μ sin mirar la referencia (100 vueltas) | 3.46 | 0.0036 en COSMOS, 0.0155 en Sim2 | 1 | 27.21 / 0.832 | 32.46 / 0.845 |
 | 3D (ciega σ 10–40, época 25) | 2.45 | 0.008 | 0.125 | 29.26 / 0.819 | sin medir |
 
 TV de FANSI (isótropo, no lineal, 300 iteraciones, con sus parámetros en la mejor celda de una rejilla contra la referencia;
 medido en Training-TDV): 28.85 / 0.813 en COSMOS y 30.95 / 0.843 en Sim2.
 
-- Las dos redes 2D superan a TV en COSMOS. En Sim2, la de los autores gana en XSIM y pierde 0.3 puntos de NRMSE; la nuestra pierde 2 puntos.
+- Las dos redes 2D superan a TV en COSMOS. En Sim2, la de los autores gana en XSIM y pierde 0.3 puntos de NRMSE; la nuestra, por defecto, empata en XSIM y pierde 1.5 puntos.
 - La red 3D gana en XSIM y pierde 0.4 puntos de NRMSE en COSMOS; falta medirla en Sim2.
 - **Límite:** con datos in vivo todavía no funciona; el ADMM mejora y después empeora.
 
@@ -106,22 +119,24 @@ Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamiento
 
 ## Reconstruir QSM
 
+Sólo se elige la red y el sujeto (`cosmos` o `sim2`; sin `--subject` corre los dos):
+
 ```
-# 2D, corte a corte, con el checkpoint que se le dé en --weights. El término de datos es el no lineal (--data_model linear para el otro); sin --targets busca el mejor target contra la referencia
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights RED_2D.pt --subject cosmos --targets 0.0424
-
-# 2D sin ajustar nada por sujeto: α fijo y μ̃ calculado desde la fase (constantes medidas con la red de los autores)
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt \
-    --alphas 3.46 --mu_phase
-
-# 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights RED_2D.pt --subject cosmos
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --weights RED_3D.pt --subject sim2
 ```
 
-Al terminar, cada una deja junto a su `.npz` un `.png` con los tres cortes centrales de la reconstrucción, la referencia y la
-diferencia, en ±0.1 ppm. Para dibujar un `.npz` que ya existe: `python ver_chi.py reconstrucciones/cosmos/*/*.npz`.
+- **El resultado** queda en `reconstrucciones/<sujeto>/<red>/`: la χ en `.npz` y un `.png` con los tres cortes centrales de la
+  reconstrucción, la referencia y la diferencia, en ±0.1 ppm. Para dibujar un `.npz` que ya existe:
+  `python ver_chi.py reconstrucciones/cosmos/*/*.npz`.
+- **Los parámetros se ponen solos:** α sale de la red; μ, de la red y de la fase del sujeto; μ₂, del sujeto (arriba, «α y μ»).
+- **Una red nueva** necesita su α. Sin él, el programa se detiene y lo pide. Se prueba con `--alpha 3.46`, que usa
+  μ = 0.008 · media de W²; en 2D, `--search` busca el mejor α contra la referencia. Cuando esté elegido, se agrega a `NETWORKS`, en
+  `qsm_tdv2d.py`, con el ruido con que se entrenó la red.
+- **Pesos que sirven:** los `.pt` de este repo. Los `.pth` de TDV y de Training-TDV son otra red y no cargan.
+- **Para experimentar:** `--mu`, `--data_model linear` (2D), `--lam` (3D) y las demás opciones están en `--help`.
 
-En COSMOS el target 0.0424 es α ≈ 3.46. Una reconstrucción de COSMOS tarda cerca de 1.5 minutos en 2D y 4 en 3D.
+Una reconstrucción de COSMOS tarda cerca de 1.5 minutos en 2D y 4 en 3D.
 
 ## Qué escribe una corrida
 
@@ -131,7 +146,7 @@ Ninguna de las dos está en git. Los pesos van a `weights/`.
 | Archivo | Qué tiene |
 |---|---|
 | `resultados/qsm_2d.jsonl` | una línea JSON por reconstrucción 2D: `nrmse_pct`, `xsim`, `target`, `alpha`, `mu`, `seconds` y la trayectoria. Una fila que ya existe no se recalcula |
-| `resultados/qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `lam`, `mu_tilde`, `seg` y la trayectoria |
+| `resultados/qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `mu`, `lam`, `seg` y la trayectoria |
 | `reconstrucciones/{cosmos,sim2}/<red>/` | las χ reconstruidas, en 2D y en 3D (`.npz`), y su figura (`.png`) |
 | `resultados/logs/` | los logs de entrenamiento |
 | `resultados/denoising/` | las imágenes de `variational_reconstruction.py --save_results True` |

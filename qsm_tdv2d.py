@@ -12,8 +12,9 @@ alpha = target / std(chi_0 in the mask) (as in Training-TDV). nmAPG runs at tol 
 from the previous ADMM iteration's minimizer of the same slice, with at most 2 steps, a single trial per
 line search and the network in bf16 (author, 29-12: always the fast ADMM; see the constants).
 
-Modes (default: search the target from --search_start, see `search`): --targets (grid),
---alphas (grid of fixed alphas). Every point appends one JSON line to --output; points already there
+Default: the alpha of the network (NETWORKS) and mu from the error of the phase (`mu_from_phase`), nothing tuned
+per subject. The other modes: --search (the target with the lowest NRMSE against the reference, see `search`), --targets (grid),
+--alphas (grid of fixed alphas), with mu from `mu_rule`. Every point appends one JSON line to --output; points already there
 (same label, subject, data model, mu and nmAPG cap) are reused, so a run resumes where it stopped. The reported
 points (the search's best, every --targets/--alphas point) save chi*M to --save_chi as .npz.
 
@@ -50,6 +51,11 @@ CHI_DIR = Path("reconstrucciones")
 # mask. For Sim2 linear the best mu measured against the ground truth is 0.0232 (mu~ ~ 0.022), from
 # Training-TDV's grid on the simulated Sim2.
 MU_TILDE = 0.008
+# The default, per network: its alpha and the noise it was trained with (blind: the root mean square of sigma uniform
+# in [10, 40]). mu then comes from each subject's phase (`mu_from_phase`). Non-linear, 100 iterations: COSMOS 27.21 % /
+# 0.832 and Sim2 32.46 % / 0.845, against 27.28 % / 0.835 and 32.94 % / 0.846 of --search, which sees the reference.
+# The authors' network is not here: with the alpha that is best on COSMOS (6.92) Sim2 gets worse, 33.53 % / 0.824.
+NETWORKS = {"TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt": (3.46, 700 ** 0.5 / 255)}
 FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
 # ADMM iterations, always all of them. Non-linear, from 100 to 120 the NRMSE only falls 0.02 in COSMOS and up to 0.14 in
 # Sim2. No stop when the NRMSE rises: in linear Sim2 it rises at the start and then falls to the end.
@@ -107,17 +113,16 @@ def mu_rule(datos, nonlinear):
     return MU_TILDE * float(W2[datos["mascara"].astype(bool)].mean())
 
 
-def mu_phase_rule(datos, nonlinear):
-    """mu without the reference: mu~ = 0.0077 * K^0.67, with K the variance of the error of the phase over that of
-    COSMOS. A dipole field has almost no energy in the cone of the dipole and white error puts there the cone's share
-    of k-space (21.7 %), so the energy of W * phase in the cone, minus what a Tikhonov field leaks into it, gives the
-    error. Measured with the authors' network and alpha 3.46, on COSMOS with 1-8 times its error; each network needs
-    its own alpha and constant: with the blind one the search (which sees the reference) gives a better XSIM, so this
-    is off by default. In vivo the error is not white and this does not fix it."""
+def phase_error(datos):
+    """Mean over the mask of W^2 * error^2 (ppm^2), the error of the phase, without the reference. A dipole field has
+    almost no energy in the cone where the dipole vanishes; white error puts there the cone's share of k-space. So the
+    energy of W * phase in the cone, minus what a dipole field leaks into it (measured on a quick Tikhonov
+    reconstruction), gives the error. In vivo the error is not white."""
     M, D = datos["mascara"].astype(bool), datos["kernel"].astype(np.float64)
     W2, phase = datos["W2"].astype(np.float64), datos["phase"].astype(np.float64)
     W = np.sqrt(W2)
     cone = np.abs(D) < qsm3d.UMBRAL_CONO
+    white = cone.mean()
     cone.flat[0] = False  # k = 0: the mean is not dipolar
 
     def share(v):  # of the energy of v, in the cone
@@ -125,12 +130,33 @@ def mu_phase_rule(datos, nonlinear):
         E.flat[0] = 0
         return E[cone].sum() / E.sum()
 
-    chi = np.real(np.fft.ifftn(D * np.fft.fftn(W2 * M * phase) / (D * D + 0.008)))  # Tikhonov
+    chi = np.real(np.fft.ifftn(D * np.fft.fftn(W2 * M * phase) / (D * D + 0.008)))
     leak = share(W * M * np.real(np.fft.ifftn(D * np.fft.fftn(M * chi))))
-    error = (share(W * M * phase) - leak) / (0.217 - leak) * float(((W * phase)[M] ** 2).mean())
+    error = (share(W * M * phase) - leak) / (white - leak) * float(((W * phase)[M] ** 2).mean())
     if error <= 0:
         raise ValueError("no error left in the cone after the leak: give mu with --mu")
-    return mu_rule(datos, nonlinear) / MU_TILDE * 0.0077 * (error / 3.3206e-6) ** 0.67
+    return error
+
+
+def mu_from_phase(datos, nonlinear, alpha, sigma):
+    """mu = (alpha / sigma)^2 * mean(W^2 * error^2), sigma the noise the network was trained with. The network minimizes
+    1/2 ||x - y||^2 + R(x) at noise sigma, so R / sigma^2 is a negative log-prior; the ADMM minimizes the data term plus
+    mu / alpha^2 * R(alpha * chi), and this mu makes it the MAP estimate for that error. W as the ADMM uses it (max 1
+    in the non-linear data term)."""
+    scale = float(datos["W2"].max()) if nonlinear else 1.0
+    return (alpha / sigma) ** 2 * phase_error(datos) / scale
+
+
+def pick_alpha_mu(a, datos, nonlinear):
+    """(alphas, mu). By default the alpha of the network and `mu_from_phase`; with --search, --targets or --alphas,
+    `mu_rule`. --mu overrides either."""
+    if a.search or a.targets is not None or a.alphas is not None:
+        return a.alphas, a.mu if a.mu is not None else mu_rule(datos, nonlinear)
+    name = Path(a.weights).name
+    if name not in NETWORKS:
+        raise SystemExit(f"{name}: not in NETWORKS (alpha, training noise); use --search, --targets or --alphas")
+    alpha, sigma = NETWORKS[name]
+    return str(alpha), a.mu if a.mu is not None else mu_from_phase(datos, nonlinear, alpha, sigma)
 
 
 def mu2_rule(datos, nonlinear):
@@ -198,7 +224,7 @@ def reusable_nrmse(row, iters, nonlinear, nmapg_cap):
 def run_subject(a, regularizer, subject, device):
     datos = load_subject(subject)
     nonlinear = a.data_model == "nonlinear"
-    mu = a.mu if a.mu is not None else (mu_phase_rule if a.mu_phase else mu_rule)(datos, nonlinear)
+    alphas, mu = pick_alpha_mu(a, datos, nonlinear)
     # datos_modelo and fase_por_ppm are Training-TDV's names ("nolineal" is its value)
     extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
     extra_admm["mu2"] = mu2_rule(datos, nonlinear)
@@ -215,7 +241,7 @@ def run_subject(a, regularizer, subject, device):
     chi_dir = None if a.save_chi is None else chi_folder(a.save_chi, subject, a.label)
 
     def chi_file(target):
-        return chi_dir / f"{a.data_model}_t{target:.6g}.npz"
+        return chi_dir / f"{a.data_model}_t{target:.6g}_mu{mu:.4g}.npz"
 
     def known(target):
         for row in done.get(key(target), []):
@@ -275,11 +301,11 @@ def run_subject(a, regularizer, subject, device):
         done.setdefault(key(target), []).append(row)
         return row["nrmse_pct"] if math.isfinite(row["nrmse_pct"]) else math.inf
 
-    if a.alphas is not None:
+    if alphas is not None:
         # alpha is linear in the target: the target that gives each fixed alpha in this subject
         # (chi_0 depends on mu: linear uses the run's mu, so the alpha is exact with --mu too)
         a_unit = alpha_identity(1.0, mu_rule(datos, False) if nonlinear else mu)
-        for al in a.alphas.split(","):
+        for al in alphas.split(","):
             evaluate(float(al) / a_unit, save=True)
         return
     if a.targets is not None:
@@ -329,16 +355,16 @@ def main():
                    help="comma-separated fixed alphas (the scale from ppm to the network's input, "
                         "the same for every subject), no search; each becomes the linear target "
                         "that gives that alpha in this subject")
-    p.add_argument("--search_start", type=float, default=DEFAULT_TARGET,
-                   help="start target of the pattern search (default mode)")
-    p.add_argument("--mu_phase", action="store_true",
-                   help="mu from the error of the phase, without the reference (mu_phase_rule); with --alphas 3.46 "
-                        "and the authors' network nothing is tuned per subject")
+    p.add_argument("--search", action="store_true",
+                   help="search the target with the lowest NRMSE against the reference")
+    p.add_argument("--search_start", type=float, default=DEFAULT_TARGET, help="start target of --search")
     p.add_argument("--mu", type=float, default=None, help="override the mu rule")
     p.add_argument("--output", type=Path, default=OUTPUT)
     p.add_argument("--save_chi", type=Path, default=CHI_DIR,
                    help="directory for the reported chi (<subject>/<label split at |>/*.npz)")
     a = p.parse_args()
+    if sum((a.search, a.targets is not None, a.alphas is not None)) > 1:
+        p.error("--search, --targets and --alphas exclude each other")
     a.label = a.label or Path(a.weights).stem
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
