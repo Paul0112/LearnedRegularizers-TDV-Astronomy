@@ -50,15 +50,17 @@ Lo que se probó y no sirvió, con sus números, está en [`contexto.md`](contex
 
 ## Instalación
 
+Con [uv](https://docs.astral.sh/uv/):
+
 ```
-uv venv --python 3.13
-uv pip install numpy scipy matplotlib torch torchvision deepinv scikit-image   # wandb es opcional
+uv sync
 source .venv/bin/activate
 ```
 
-- Probado con torch 2.13.0, deepinv 0.5.0 y numpy 2.5.5. Las versiones no están fijadas: una instalación nueva trae otras más recientes.
-- Con conda: `conda env create --file=environment.yaml`.
-- Python 3.13 o más nuevo (lo pide `ddr/data3d.py`).
+- `uv sync` crea `.venv` con las versiones exactas de `uv.lock`, las mismas con que se probó (torch 2.13.0, deepinv 0.5.0, numpy 2.5.5).
+- Sin activar el entorno, cada comando se corre con `uv run python …`.
+- Las dependencias están en `pyproject.toml`. Python 3.13 o más nuevo (lo pide `ddr/data3d.py`).
+- W&B viene instalado; `--wandb no` lo apaga en el entrenamiento.
 
 ## Datos
 

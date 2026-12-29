@@ -4,6 +4,7 @@
 training_bilevel.py            entrena: Tweedie, ajuste de α y s, bilevel
 qsm_tdv2d.py, qsm_tdv3d.py     reconstruyen QSM con la red 2D y con la 3D
 variational_reconstruction.py  evalúa la red como denoiser en BSD68
+pyproject.toml, uv.lock        el entorno: dependencias y sus versiones exactas (uv)
 tdv/          la red, el solver y el entrenamiento (del repo original, sólo TDV)
 ddr/          el ADMM de QSM y los cubos 3D (copia recortada de Training-TDV)
 lanzadores/   los .sh que lanzan los entrenamientos en el servidor
@@ -29,6 +30,7 @@ Dónde va cada cosa:
 | `entrenamiento_final/lanza.sh`, `entrenamiento_3d/lanza_{pretrain,bilevel}.sh` | `lanzadores/lanza_2d.sh`, `lanza_3d_pretrain.sh`, `lanza_3d_bilevel.sh` | Una sola carpeta para los `.sh` |
 | `RECIPE` en `training_bilevel.py` más `hyperparameters/` | `TRAINING_PLAN`, la pauta de entrenamiento, al comienzo de `training_bilevel.py` | Los lr y el Jacobiano vivían en otro archivo |
 | `resultados_qsm/`, `reconstrucciones_qsm/`, `admm_3d.jsonl`, `admm_3d_chi/`, `log_training_*.log` en la raíz, `savings/`, logs en `entrenamiento_*/` | `resultados/`: `qsm_2d.jsonl`, `qsm_3d.jsonl`, `chi_2d/`, `chi_3d/`, `logs/`, `denoising/` | Un solo lugar, una sola línea en `.gitignore` |
+| `environment.yaml` (conda) | `pyproject.toml` y `uv.lock` | El entorno real ya era de uv y no estaba declarado; ahora `uv sync` instala las versiones probadas |
 
 Los imports cambian en consecuencia, por ejemplo `from tdv.model import TDV` y `from tdv.nmAPG import reconstruct_nmAPG`.
 
