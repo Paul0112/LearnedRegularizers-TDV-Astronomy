@@ -130,7 +130,7 @@ No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D inc
 - `--border_fraction 0.3`: fracción de cubos de borde (3D).
 - `--load_pretrain True`, `--load_parameter_fitting True`: parten de una fase ya hecha.
 - **QSM durante el bilevel:** el ADMM no lineal corre en COSMOS y Sim2 al comenzar y cada 5 épocas en 3D (cada 25 en 2D), con α y μ
-  fijos (3D: α 1.73, λ 0.125 y μ por la fórmula, con el σ de entrenamiento). NRMSE y XSIM van al log y a W&B (`qsm/…`), y los pesos de cada evaluación quedan en `weights/` (`…_it<paso>.pt`). Sólo informa:
+  fijos (los de la tabla de arriba, iguales para toda red aunque cambie el ruido de entrenamiento). NRMSE y XSIM van al log y a W&B (`qsm/…`), y los pesos de cada evaluación quedan en `weights/` (`…_it<paso>.pt`). Sólo informa:
   la red final se sigue eligiendo por PSNR, que se valida cada 5 épocas en 3D (3 volúmenes, tolerancia 1e-3, TF32) y cada 25 en 2D. Usa `datasets/qsm_cosmos` y `datasets/qsm_sim2_me`.
 - `--resume True`: sigue un bilevel cortado desde su última validación.
 
