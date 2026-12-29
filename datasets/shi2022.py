@@ -37,7 +37,6 @@ from scipy import ndimage
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
-from datasets.challenge2016 import ajuste_escala, campo_de  # noqa: E402
 from ddr import qsm3d  # noqa: E402
 
 DIRECTORIO = RAIZ / "datasets/shi2022"
@@ -72,6 +71,22 @@ EROSION_ALINEACION = 4
 
 
 # --- DIPOLO Y CARGA --------------------------------------------------------------------------
+
+def campo_de(chi: np.ndarray, kernel: np.ndarray) -> np.ndarray:
+    """D ∗ χ con el kernel centrado en 0: `real(ifftn(fftn(chi).*kernel))`."""
+    return np.real(np.fft.ifftn(np.fft.fftn(chi) * kernel))
+
+
+def ajuste_escala(phase: np.ndarray, campo: np.ndarray, mascara: np.ndarray) -> dict:
+    """Mínimos cuadrados phase ≈ a·campo en `mascara`: a, la correlación de Pearson y el residuo
+    ‖phase − a·campo‖/‖phase‖. a ≈ 1 dice que `phase` está en las unidades de χ (ppm); ≈
+    GAMMA·B0·TE (19.35), en radianes. El residuo incluye el fondo mal quitado y la anisotropía."""
+    p = phase[mascara].astype(np.float64)
+    c = campo[mascara].astype(np.float64)
+    a = float(p @ c / (c @ c))
+    return {"a": a, "correlacion": float(np.corrcoef(p, c)[0, 1]),
+            "residuo_pct": float(100 * np.linalg.norm(p - a * c) / np.linalg.norm(p))}
+
 
 def dipolo_angulado(N: tuple[int, int, int], spatial_res, b0_dir) -> np.ndarray:
     """`dipole_kernel_angulated.m:24-41` (modo 0, el continuo) en float32, como el `single`.
