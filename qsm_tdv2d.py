@@ -36,11 +36,12 @@ from ddr import qsm3d
 from tdv.model import TDV, k1_norm_for
 from tdv.nmAPG import reconstruct_nmAPG
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from ver_chi import guarda_figura, titulo_de
 
 # qsm_cosmos and qsm_sim2_me are read from here (TDV_DATASET: another data folder)
 DATASET = Path(os.environ.get("TDV_DATASET", Path(__file__).resolve().parent / "datasets"))
-# git ignores both folders: RESULTS has one JSON line per reconstruction (OUTPUT) and CHI_DIR the reported chi,
-# as <subject>/<network>/*.npz. qsm_tdv3d.py writes next to them.
+# git ignores both folders: RESULTS has one JSON line per reconstruction (OUTPUT) and CHI_DIR the reported chi
+# and its figure, as <subject>/<network>/*.npz and .png. qsm_tdv3d.py writes next to them.
 RESULTS = Path("resultados")
 OUTPUT = RESULTS / "qsm_2d.jsonl"
 CHI_DIR = Path("reconstrucciones")
@@ -266,6 +267,7 @@ def run_subject(a, regularizer, subject, device):
             np.savez_compressed(chi_file(target), chi=r["chi"].astype(np.float32), target=target, mu=mu,
                                 alpha=r["alpha"], nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
                                 weights=a.weights)
+            print("figure:", guarda_figura(r["chi"], datos, chi_file(target), titulo_de(chi_file(target), m)), flush=True)
         print(f"{a.label} {subject} {a.data_model} target={target:g} mu={mu:g} | NRMSE "
               f"{row['nrmse_pct']:.2f} % (t={r['it_min']}, {r['motivo']}) XSIM {row['xsim']:.4f} "
               f"HFEN {row['hfen_pct']:.2f} % | nmAPG {row['nmapg_iters_mean']:.1f} mean iterations, "

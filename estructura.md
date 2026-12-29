@@ -3,6 +3,7 @@
 ```
 training_bilevel.py            entrena: Tweedie, ajuste de α y s, bilevel
 qsm_tdv2d.py, qsm_tdv3d.py     reconstruyen QSM con la red 2D y con la 3D
+ver_chi.py                     dibuja las χ reconstruidas (.png)
 variational_reconstruction.py  evalúa la red como denoiser en BSD68
 pyproject.toml, uv.lock        el entorno: dependencias y sus versiones exactas (uv)
 tdv/          la red, el solver y el entrenamiento (del repo original, sólo TDV)

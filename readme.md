@@ -107,8 +107,8 @@ Los `.sh` de `lanzadores/` son los que se usaron para lanzar estos entrenamiento
 ## Reconstruir QSM
 
 ```
-# 2D, corte a corte. El término de datos es el no lineal (--data_model linear para el otro); sin --targets busca el mejor target contra la referencia
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --targets 0.0424
+# 2D, corte a corte, con el checkpoint que se le dé en --weights. El término de datos es el no lineal (--data_model linear para el otro); sin --targets busca el mejor target contra la referencia
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights RED_2D.pt --subject cosmos --targets 0.0424
 
 # 2D sin ajustar nada por sujeto: α fijo y μ̃ calculado desde la fase (constantes medidas con la red de los autores)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights weights/bilevel_Denoising/TDV_bilevel_JFB_for_Denoising.pt \
@@ -117,6 +117,9 @@ CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --weights weights/bilevel_Denoising/T
 # 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
 ```
+
+Al terminar, cada una deja junto a su `.npz` un `.png` con los tres cortes centrales de la reconstrucción, la referencia y la
+diferencia, en ±0.1 ppm. Para dibujar un `.npz` que ya existe: `python ver_chi.py reconstrucciones/cosmos/*/*.npz`.
 
 En COSMOS el target 0.0424 es α ≈ 3.46. Una reconstrucción de COSMOS tarda cerca de 1.5 minutos en 2D y 4 en 3D.
 
@@ -129,7 +132,7 @@ Ninguna de las dos está en git. Los pesos van a `weights/`.
 |---|---|
 | `resultados/qsm_2d.jsonl` | una línea JSON por reconstrucción 2D: `nrmse_pct`, `xsim`, `target`, `alpha`, `mu`, `seconds` y la trayectoria. Una fila que ya existe no se recalcula |
 | `resultados/qsm_3d.jsonl` | lo mismo para 3D: `final`, `xsim`, `alpha`, `lam`, `mu_tilde`, `seg` y la trayectoria |
-| `reconstrucciones/{cosmos,sim2}/<red>/*.npz` | las χ reconstruidas, en 2D y en 3D |
+| `reconstrucciones/{cosmos,sim2}/<red>/` | las χ reconstruidas, en 2D y en 3D (`.npz`), y su figura (`.png`) |
 | `resultados/logs/` | los logs de entrenamiento |
 | `resultados/denoising/` | las imágenes de `variational_reconstruction.py --save_results True` |
 
@@ -155,7 +158,7 @@ python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denois
 
 ## Dónde está cada cosa
 
-- Lo que se corre está en la raíz: `training_bilevel.py`, `qsm_tdv2d.py`, `qsm_tdv3d.py` y `variational_reconstruction.py`.
+- Lo que se corre está en la raíz: `training_bilevel.py`, `qsm_tdv2d.py`, `qsm_tdv3d.py`, `ver_chi.py` y `variational_reconstruction.py`.
 - `tdv/`: la red, 2D y 3D (`model.py`, `conv.py`), el solver (`nmAPG.py`) y el entrenamiento (`score_training.py`, `bilevel_training.py`).
 - `ddr/`: el ADMM, los sujetos, las métricas (`qsm3d.py`) y los cubos 3D (`data3d.py`), copiados de Training-TDV (`ecbc48a`).
 - `tests/`: cada archivo se corre con `python tests/<archivo>.py`, en CPU.

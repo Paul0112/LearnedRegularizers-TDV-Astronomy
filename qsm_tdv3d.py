@@ -22,6 +22,7 @@ from deepinv.physics import Denoising
 from tdv.model import TDV
 from tdv.nmAPG import reconstruct_nmAPG
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
+from ver_chi import guarda_figura, titulo_de
 
 MARGEN = 16
 # Una línea JSON por reconstrucción, junto a las del 2D; la χ va a qsm_tdv2d.CHI_DIR
@@ -120,3 +121,4 @@ if __name__ == "__main__":
         archivo = archivo_chi(a.pesos, a.sujeto, a.alpha, a.mu_tilde, a.lam, a.iters)
         archivo.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(archivo, chi=r["chi"].astype(np.float32))
+        print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m)), flush=True)
