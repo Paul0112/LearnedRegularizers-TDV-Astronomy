@@ -1,7 +1,7 @@
 """
 Bilevel training of the TDV regularizer for denoising, with the training plan for QSM (TRAINING_PLAN
 below): our Tweedie pretraining, the alpha/scale fitting and the staged bilevel phase. With no arguments
-it trains the blind TDV with the noise of tdv/noise.py: by zones and correlated, sigma log-uniform in [10, 40]/255.
+it trains the blind TDV with the noise of tdv/noise.py: by zones and correlated, sigma log-uniform in [10, 40]/255 (3D: [5, 25]).
 --noise blind: white noise, one sigma per sample, uniform in [10, 40]/255 (the final 2D network, ciego_b).
 --noise fixed: the authors' fixed noise (sigma 25.5/255).
 """
@@ -46,7 +46,10 @@ else:
 TRAINING_PLAN = dict(
     version="r2",  # tag in the output names
     adabelief=True,  # optimizer of the fitting and the bilevel (False: Adam)
-    sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and both noise modes
+    sigma_range=(10, 40),  # training noise (0-255) with --noise zones and blind; --sigma_min and --sigma_max override it
+    sigma_range_3d=(5, 25),  # in the 3D ADMM (alpha 1.73) the network sees 6 to 13
+    sigma_val=(15, 25, 35),  # validation levels (0-255), every phase and every noise mode
+    sigma_val_3d=(5, 15, 25),  # inside the training range: the best network is chosen by their mean PSNR
     # 1. Tweedie pretraining (bf16 score step, batch 16): fixed in steps, not epochs (it only sets a stable
     # starting scale; the loss plateaus at ~50k steps). The lr decays to the bilevel's starting lr.
     pretrain_iterations=50000,
@@ -91,8 +94,8 @@ parser.add_argument("--load_parameter_fitting", type=lambda s: s.lower() in ("tr
 # sigma uniform per sample in that range. Both in every phase, with lmbd = 1 (R is not told sigma);
 # fixed: the authors' sigma (the operator's, 25.5/255; TRAINING_PLAN["score_sigma"] in the Tweedie)
 parser.add_argument("--noise", choices=("zones", "blind", "fixed"), default="zones")
-parser.add_argument("--sigma_min", type=float, default=10.0)
-parser.add_argument("--sigma_max", type=float, default=40.0)
+parser.add_argument("--sigma_min", type=float, default=None)  # default: sigma_range of the plan
+parser.add_argument("--sigma_max", type=float, default=None)
 parser.add_argument("--seed", type=int, default=0)
 # with Denoising3D (3D TDV, cubes of the LDM-100k brains) too: stop after the Tweedie pretraining
 parser.add_argument("--only_pretrain", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
@@ -103,6 +106,10 @@ parser.add_argument("--border_fraction", type=float, default=0.3)
 parser.add_argument("--resume", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
 parser.add_argument("--wandb", choices=("no", "auto", "online", "offline"), default="auto")
 inp = parser.parse_args()
+is3d = inp.problem == "Denoising3D"
+plan_range = TRAINING_PLAN["sigma_range_3d" if is3d else "sigma_range"]
+inp.sigma_min = plan_range[0] if inp.sigma_min is None else inp.sigma_min
+inp.sigma_max = plan_range[1] if inp.sigma_max is None else inp.sigma_max
 
 torch.manual_seed(inp.seed)
 np.random.seed(inp.seed)
@@ -112,9 +119,8 @@ blind = inp.noise != "fixed"  # sigma changes and R is not told it
 assert not blind or 0 < inp.sigma_min <= inp.sigma_max
 assert inp.regularizer_name == "TDV", "this script trains the TDV only"
 sigma_range = (inp.sigma_min / 255, inp.sigma_max / 255) if blind else None
-sigma_val = [s / 255 for s in TRAINING_PLAN["sigma_val"]]
+sigma_val = [s / 255 for s in TRAINING_PLAN["sigma_val_3d" if is3d else "sigma_val"]]
 problem = inp.problem  # Denoising or Denoising3D
-is3d = problem == "Denoising3D"
 # output names: the noise mode, 3D (with its border cubes) the seed and the version of the plan
 border = f"_border{100 * inp.border_fraction:g}" if inp.border_fraction > 0 else ""
 suffix = ((f"_{inp.noise}{inp.sigma_min:g}-{inp.sigma_max:g}" if blind else "_fixed") + ("_3d" + border if is3d else "")

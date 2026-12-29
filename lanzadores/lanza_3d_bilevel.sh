@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 3D bilevel (JFB, the stages of TRAINING_PLAN) from the fitted alpha/scale of lanza_3d.sh. Extra flags pass
-# through: --resume True goes on with an interrupted run (the first one, with white noise and no border cubes: --noise blind --border_fraction 0 too). One run per GPU: waits until the GPU given as $1 is free.
+# through: --resume True goes on with an interrupted run (the first one, with white noise and no border cubes: --noise blind --sigma_min 10 --sigma_max 40 --border_fraction 0 too). One run per GPU: waits until the GPU given as $1 is free.
 #
 #   systemd-run --user --unit tdv3d-bilevel -p WorkingDirectory=$PWD lanzadores/lanza_3d_bilevel.sh 0
 set -uo pipefail

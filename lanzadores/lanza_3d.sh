@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole 3D training, in one process: Tweedie (50 000 steps), alpha/scale fitting (5 epochs) and bilevel (50 epochs),
-# with the values of TRAINING_PLAN and the default noise (zones, 10-40). Extra flags pass through, e.g. --sigma_min 5
-# --sigma_max 25. One run per GPU: waits until the GPU given as $1 is free.
+# with the values of TRAINING_PLAN and the default noise (zones, 5-25). Extra flags pass through, e.g. --sigma_min 10
+# --sigma_max 40. One run per GPU: waits until the GPU given as $1 is free.
 #
 #   systemd-run --user --unit tdv3d -p WorkingDirectory=$PWD lanzadores/lanza_3d.sh 0
 #

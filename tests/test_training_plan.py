@@ -49,6 +49,9 @@ def check(problem, stages, lower_lr_from, qsm_every):
     *volumes, tweedie, fitting, bilevel = calls_of(problem)
     is3d = problem == "Denoising3D"
     assert volumes == ([3] if is3d else [])
+    lo, hi, val = (5, 25, [5, 15, 25]) if is3d else (10, 40, [15, 25, 35])  # 3D: author, 29-12
+    for phase in (tweedie, fitting, bilevel):
+        assert phase["sigma_range"] == (lo / 255, hi / 255) and phase["sigma_val"] == [s / 255 for s in val]
     for phase in (fitting, bilevel):  # 3D (author, 29-12): 3 volumes and tol 1e-3, every 5 epochs
         assert phase["lower_level_tol_val"] == (1e-3 if is3d else 1e-4)
     assert tweedie["args"][2] == 50000 and (tweedie["lr"], tweedie["lr_end"]) == (5e-4, 1e-4)
@@ -59,7 +62,7 @@ def check(problem, stages, lower_lr_from, qsm_every):
     assert bilevel["val_every_iterations"] == (5 if is3d else 25) * 45
     assert bilevel["evaluate_qsm"][0] == is3d
     sigma = bilevel["evaluate_qsm"][1]
-    assert abs(255 * sigma - 23.26) < 0.01, sigma
+    assert abs(255 * sigma - (13.65 if is3d else 23.26)) < 0.01, sigma
     assert bilevel["qsm_every_epochs"] == qsm_every and "evaluate_qsm" not in fitting
 
 
