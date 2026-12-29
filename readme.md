@@ -32,8 +32,17 @@ frecuencias, así que la inversión necesita un regularizador R:
    la fase en ppm, que se estima sin referencia con su energía en el cono del dipolo.
 3. **ADMM:** recibe ese α y ese μ. Término de datos no lineal, 2 pasos de nmAPG y 100 vueltas para todos los sujetos.
 
-El α se eligió con COSMOS y Sim2, así que falta comprobarlo en un sujeto independiente. No está probado in vivo. En 3D el α está midiéndose:
-mientras no esté en `NETWORKS`, `qsm_tdv3d.py` pide `--alpha`; con `--alpha 2.45` usa lo de la fila 3D de abajo.
+**Estos valores son provisorios:** se comportan razonablemente en COSMOS y Sim2, pero falta afinarlos. Están escritos al comienzo de
+`qsm_tdv2d.py`:
+
+| Red | α | λ | μ |
+|---|---|---|---|
+| 2D nuestra | 3.46 | 1 | la fórmula |
+| 2D de los autores | 3.46 | 1 | 0.008 · media de W² en COSMOS y 0.016 en Sim2: la fórmula ahí no sirve |
+| 3D, época 25 | 1.73 | 0.125 | la fórmula dividida por λ |
+| Otra red 2D o 3D | la de la nuestra, 2D o 3D | igual | igual; avisa en pantalla que la red no tiene valores propios |
+
+Los α se eligieron mirando COSMOS (y Sim2 en la 2D nuestra). Nada de esto está probado in vivo.
 
 Las métricas son NRMSE (%, menor es mejor) y XSIM (de 0 a 1, mayor es mejor), siempre juntas.
 
@@ -52,12 +61,13 @@ optimistas. En la fila «por defecto» sólo α, que es el mismo en los dos suje
 | 2D nuestra (ciega σ 10–40, `…seed0_r2.pt`) | 4.89 en COSMOS, 2.39 en Sim2 (el mejor target de cada sujeto) | 0.008 | 1 | 27.26 / 0.835 | 32.92 / 0.846 |
 | 2D nuestra, **por defecto**: μ sin mirar la referencia (100 vueltas) | 3.46 | 0.0036 en COSMOS, 0.0155 en Sim2 | 1 | 27.21 / 0.832 | 32.46 / 0.845 |
 | 3D (ciega σ 10–40, época 25) | 2.45 | 0.008 | 0.125 | 29.26 / 0.819 | sin medir |
+| 3D época 25, **por defecto**: μ sin mirar la referencia (100 vueltas) | 1.73 | 0.0071 en COSMOS, 0.0311 en Sim2 | 0.125 | 29.12 / 0.820 | 36.97 / 0.795 |
 
 TV de FANSI (isótropo, no lineal, 300 iteraciones, con sus parámetros en la mejor celda de una rejilla contra la referencia;
 medido en Training-TDV): 28.85 / 0.813 en COSMOS y 30.95 / 0.843 en Sim2.
 
 - Las dos redes 2D superan a TV en COSMOS. En Sim2, la de los autores gana en XSIM y pierde 0.3 puntos de NRMSE; la nuestra, por defecto, empata en XSIM y pierde 1.5 puntos.
-- La red 3D gana en XSIM y pierde 0.4 puntos de NRMSE en COSMOS; falta medirla en Sim2.
+- La red 3D gana en XSIM y pierde 0.3 puntos de NRMSE en COSMOS; en Sim2 queda lejos de TV y empeora desde la vuelta 39.
 - **Límite:** con datos in vivo todavía no funciona; el ADMM mejora y después empeora.
 
 Lo que se probó y no sirvió, con sus números, está en [`contexto.md`](contexto.md).
@@ -127,12 +137,11 @@ CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --weights RED_3D.pt --subject sim2
 ```
 
 - **El resultado** queda en `reconstrucciones/<sujeto>/<red>/`: la χ en `.npz` y un `.png` con los tres cortes centrales de la
-  reconstrucción, la referencia y la diferencia, en ±0.1 ppm. Para dibujar un `.npz` que ya existe:
+  reconstrucción, la referencia y la diferencia, en ±0.1 ppm, y al pie el α, el μ y el λ usados. Para dibujar un `.npz` que ya existe:
   `python ver_chi.py reconstrucciones/cosmos/*/*.npz`.
 - **Los parámetros se ponen solos:** α sale de la red; μ, de la red y de la fase del sujeto; μ₂, del sujeto (arriba, «α y μ»).
-- **Una red nueva** necesita su α. Sin él, el programa se detiene y lo pide. Se prueba con `--alpha 3.46`, que usa
-  μ = 0.008 · media de W²; en 2D, `--search` busca el mejor α contra la referencia. Cuando esté elegido, se agrega a `NETWORKS`, en
-  `qsm_tdv2d.py`, con el ruido con que se entrenó la red.
+- **Una red nueva** corre con los valores provisorios de la nuestra y lo avisa. Para buscar los suyos: `--alpha`, o `--search` en 2D, que
+  busca el mejor α contra la referencia. Después se agregan a `NETWORKS`, en `qsm_tdv2d.py`.
 - **Pesos que sirven:** los `.pt` de este repo. Los `.pth` de TDV y de Training-TDV son otra red y no cargan.
 - **Para experimentar:** `--mu`, `--data_model linear` (2D), `--lam` (3D) y las demás opciones están en `--help`.
 

@@ -138,47 +138,34 @@ def test_mu_from_phase():
         assert np.isclose(q.mu_from_phase(datos, True, 3.0, 0.1), mu / 4)  # the non-linear term uses W^2 / max
 
 
-def test_default_mode_takes_alpha_from_the_network_and_mu_from_the_phase():
+def test_weights_and_subject_are_enough():
+    # any network runs with nothing else, 2D and 3D: those in NETWORKS, the authors' and one that was never measured
     from argparse import Namespace
-    assert Path(q.DEFAULT_WEIGHTS).name in q.NETWORKS
+
+    import qsm_tdv3d as q3
     before = q.mu_from_phase, q.mu_rule
-    q.mu_from_phase, q.mu_rule = lambda d, nl, alpha, sigma: ("phase", alpha, sigma), lambda d, nl: "fixed"
+    q.mu_from_phase, q.mu_rule = lambda d, nl, alpha, sigma: alpha + sigma, lambda d, nl: q.MU_TILDE * 10
     try:
-        def pick(weights=q.DEFAULT_WEIGHTS, **kw):
+        def pick(weights, subject="cosmos", **kw):
             a = dict(weights=weights, mu=None, search=False, targets=None, alphas=None)
-            return q.pick_alpha_mu(Namespace(**{**a, **kw}), None, True)
-        for name, (alpha, sigma) in q.NETWORKS.items():
-            assert pick("x/" + name) == (str(alpha), ("phase", alpha, sigma))
+            return q.pick_alpha_mu(Namespace(**{**a, **kw}), subject, None, True)
+        assert Path(q.DEFAULT_WEIGHTS).name in q.NETWORKS and Path(q3.PESOS).name in q.NETWORKS
+        for name, (alpha, sigma) in {**q.NETWORKS, "never_measured.pt": q.OTHER_2D}.items():
+            assert pick("x/" + name) == (str(alpha), alpha + sigma)
             assert pick("x/" + name, mu=0.1) == (str(alpha), 0.1)
-        assert pick(search=True) == pick(targets="0.04") == (None, "fixed")
-        assert pick(alphas="3") == ("3", "fixed") and pick(alphas="3", mu=0.1) == ("3", 0.1)
-        try:
-            pick("x/another.pt")
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("a network that is not in NETWORKS must not run with the constants of another")
+        for subject, over_mean in (("cosmos", 0.008), ("sim2", 0.016)):
+            alpha, mu = pick("x/" + q.AUTHORS, subject)
+            assert alpha == "3.46" and np.isclose(mu, 10 * over_mean)
+        assert pick("r.pt", search=True) == pick("r.pt", targets="0.04") == (None, q.MU_TILDE * 10)
+        assert pick("r.pt", alphas="3") == ("3", q.MU_TILDE * 10) and pick("r.pt", alphas="3", mu=0.1) == ("3", 0.1)
+
+        for name in (Path(q3.PESOS).name, "never_measured.pt"):
+            alpha, mu = q3.alpha_y_mu(name, "sim2", None, None, 0.125, None)
+            assert alpha == q.OTHER_3D[0] and np.isclose(0.125 * mu, sum(q.OTHER_3D))  # lam * mu is the formula
+        assert q3.alpha_y_mu("r.pt", "sim2", None, 0.2, 0.125, None) == (q.OTHER_3D[0], 0.2)
+        assert q3.alpha_y_mu("r.pt", "sim2", 2.0, None, 0.125, None) == (2.0, q.MU_TILDE * 10)
     finally:
         q.mu_from_phase, q.mu_rule = before
-
-
-def test_3d_takes_the_same_defaults():
-    # --weights and --subject are enough if the network is in NETWORKS; another one has to give --alpha
-    import qsm_tdv3d as q3
-    before = q.NETWORKS, q.mu_from_phase, q.mu_rule
-    q.NETWORKS, q.mu_from_phase, q.mu_rule = {"r.pt": (1.5, 0.1)}, lambda d, nl, al, s: al + s, lambda d, nl: "fixed"
-    try:
-        assert q3.alpha_y_mu("x/r.pt", None, None, 0.125, None) == (1.5, 1.6 / 0.125)  # lam * mu is the formula
-        assert q3.alpha_y_mu("x/r.pt", None, 0.2, 0.125, None) == (1.5, 0.2)
-        assert q3.alpha_y_mu("x/otra.pt", 2.0, None, 0.125, None) == (2.0, "fixed")
-        try:
-            q3.alpha_y_mu("x/otra.pt", None, None, 0.125, None)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("a network that is not in NETWORKS must ask for --alpha")
-    finally:
-        q.NETWORKS, q.mu_from_phase, q.mu_rule = before
 
 
 def test_mu2_rule():

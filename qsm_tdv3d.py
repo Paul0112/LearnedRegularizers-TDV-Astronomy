@@ -31,15 +31,12 @@ SALIDA = qsm_tdv2d.RESULTS / "qsm_3d.jsonl"
 PESOS = "weights/bilevel_Denoising3D/TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_seed0_r2_ep25.pt"
 
 
-def alpha_y_mu(pesos, alpha, mu, lam, datos):
-    """Sin --alpha, el α de la red y μ desde la fase, dividido por λ. Con --alpha, μ por mu_rule. --mu reemplaza a cualquiera."""
+def alpha_y_mu(pesos, sujeto, alpha, mu, lam, datos):
+    """Sin --alpha, los de qsm_tdv2d.network_defaults, con μ dividido por λ. Con --alpha, μ por mu_rule. --mu reemplaza a cualquiera."""
     if alpha is not None:
         return alpha, mu if mu is not None else qsm_tdv2d.mu_rule(datos, True)
-    nombre = Path(pesos).name
-    if nombre not in qsm_tdv2d.NETWORKS:
-        raise SystemExit(f"{nombre}: no está en NETWORKS de qsm_tdv2d.py (α, ruido de entrenamiento); hay que dar --alpha")
-    alpha, sigma = qsm_tdv2d.NETWORKS[nombre]
-    return alpha, mu if mu is not None else qsm_tdv2d.mu_from_phase(datos, True, alpha, sigma) / lam
+    alpha, por_defecto = qsm_tdv2d.network_defaults(pesos, sujeto, datos, True, qsm_tdv2d.OTHER_3D)
+    return alpha, mu if mu is not None else por_defecto / lam
 
 
 def archivo_chi(pesos, sujeto, alpha, mu, lam, iters):
@@ -91,7 +88,7 @@ def corre(den, datos, sujeto, alpha, mu, iters, device, al_iterar=None):
 
 def corre_sujeto(a, red, sujeto, device):
     datos = qsm_tdv2d.load_subject(sujeto)
-    alpha, mu = alpha_y_mu(a.weights, a.alpha, a.mu, a.lam, datos)
+    alpha, mu = alpha_y_mu(a.weights, sujeto, a.alpha, a.mu, a.lam, datos)
     log, marca, t0 = [], {}, time.time()
 
     def al_iterar(t, xu, nrmse):
@@ -115,8 +112,8 @@ def corre_sujeto(a, red, sujeto, device):
                             "x_update": [float(x) for x in r["x_update"]]}) + "\n")
     archivo = archivo_chi(a.weights, sujeto, alpha, mu, a.lam, a.iters)
     archivo.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(archivo, chi=r["chi"].astype(np.float32))
-    print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m)), flush=True)
+    np.savez_compressed(archivo, chi=r["chi"].astype(np.float32), alpha=alpha, mu=mu, lam=a.lam)
+    print("figura:", guarda_figura(r["chi"], datos, archivo, titulo_de(archivo, m), alpha, mu, a.lam), flush=True)
 
 
 if __name__ == "__main__":

@@ -22,8 +22,12 @@ def cortes(vol):
     return vol[D // 2].T[::-1], vol[:, H // 2].T[::-1], vol[:, :, W // 2].T
 
 
-def guarda_figura(chi, datos, npz, titulo):
-    """El PNG de `npz`. `datos` es el sujeto de load_subject: su χ es la referencia."""
+def pie_de(alpha, mu, lam):
+    return f"α {alpha:.4g} · μ {mu:.4g} · λ {lam:.4g}"
+
+
+def guarda_figura(chi, datos, npz, titulo, alpha=None, mu=None, lam=1.0):
+    """El PNG de `npz`. `datos` es el sujeto de load_subject: su χ es la referencia. Al pie, α, μ y λ."""
     M = datos["mascara_eval"]
     filas = {"reconstrucción": chi * M, "referencia": datos["chi"] * M, "diferencia": (chi - datos["chi"]) * M}
     fig = Figure(figsize=(12, 12.6), layout="constrained")
@@ -36,6 +40,8 @@ def guarda_figura(chi, datos, npz, titulo):
         fila[0].set_ylabel(nombre, fontsize=14)
     fig.colorbar(im, ax=ejes, shrink=0.5, label="ppm")
     fig.suptitle(titulo, fontsize=13)
+    if alpha is not None:
+        fig.supxlabel(pie_de(alpha, mu, lam), fontsize=11)
     png = Path(npz).with_suffix(".png")
     fig.savefig(png, dpi=130)
     return png
@@ -63,5 +69,7 @@ if __name__ == "__main__":
         s = sujeto_de(npz)
         if s not in sujetos:
             sujetos[s] = qsm_tdv2d.load_subject(s)
-        chi = np.load(npz)["chi"]
-        print(guarda_figura(chi, sujetos[s], npz, titulo_de(npz, qsm3d.metricas_chi(chi, sujetos[s]))))
+        z = np.load(npz)
+        chi = z["chi"]
+        usados = {k: float(z[k]) for k in ("alpha", "mu", "lam") if k in z.files}  # los .npz viejos no los traen todos
+        print(guarda_figura(chi, sujetos[s], npz, titulo_de(npz, qsm3d.metricas_chi(chi, sujetos[s])), **usados))

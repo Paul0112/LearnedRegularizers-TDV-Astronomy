@@ -12,8 +12,7 @@ alpha = target / std(chi_0 in the mask) (as in Training-TDV). nmAPG runs at tol 
 from the previous ADMM iteration's minimizer of the same slice, with at most 2 steps, a single trial per
 line search and the network in bf16 (author, 29-12: always the fast ADMM; see the constants).
 
-Default: the alpha of the network (NETWORKS) and mu from the error of the phase (`mu_from_phase`), nothing tuned
-per subject. The other modes: --search (the target with the lowest NRMSE against the reference, see `search`), --targets (grid),
+Default: --weights and --subject are enough, alpha and mu come from `network_defaults` (provisional values). The other modes: --search (the target with the lowest NRMSE against the reference, see `search`), --targets (grid),
 --alphas (grid of fixed alphas), with mu from `mu_rule`. Every point appends one JSON line to --output; points already there
 (same label, subject, data model, mu and nmAPG cap) are reused, so a run resumes where it stopped. The reported
 points (the search's best, every --targets/--alphas point) save chi*M to --save_chi as .npz.
@@ -51,11 +50,22 @@ CHI_DIR = Path("reconstrucciones")
 # mask. For Sim2 linear the best mu measured against the ground truth is 0.0232 (mu~ ~ 0.022), from
 # Training-TDV's grid on the simulated Sim2.
 MU_TILDE = 0.008
-# The default, per network: its alpha and the noise it was trained with (blind: the root mean square of sigma uniform
-# in [10, 40]). mu then comes from each subject's phase (`mu_from_phase`). Non-linear, 100 iterations: COSMOS 27.21 % /
-# 0.832 and Sim2 32.46 % / 0.845, against 27.28 % / 0.835 and 32.94 % / 0.846 of --search, which sees the reference.
-# The authors' network is not here: with the alpha that is best on COSMOS (6.92) Sim2 gets worse, 33.53 % / 0.824.
-NETWORKS = {"TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt": (3.46, 700 ** 0.5 / 255)}
+# PROVISIONAL (author, 29-12): --weights and --subject are enough for any network, with values that did reasonably well;
+# the final ones are pending. NRMSE % / XSIM, non-linear, COSMOS and Sim2.
+BLIND = 700 ** 0.5 / 255  # training noise of the blind networks: the root mean square of sigma uniform in [10, 40]
+# Per network, (alpha, training noise); mu comes from each subject's phase (`mu_from_phase`).
+NETWORKS = {
+    # 27.21 / 0.832 and 32.46 / 0.845
+    "TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt": (3.46, BLIND),
+    # lam 0.125: 29.12 / 0.820 and 36.97 / 0.795 (it gets worse after iteration 39)
+    "TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_seed0_r2_ep25.pt": (1.73, BLIND),
+}
+# The authors' network: `mu_from_phase` does not work there (Sim2 33.53 / 0.824), so its mu is written per subject, over
+# the mean of W^2. 26.82 / 0.828 and 31.22 / 0.867, chosen looking at the reference.
+AUTHORS = "TDV_bilevel_JFB_for_Denoising.pt"
+AUTHORS_ALPHA, AUTHORS_MU = 3.46, {"cosmos": 0.008, "sim2": 0.016}
+# Any other network: the values of ours, and a notice on the screen.
+OTHER_2D, OTHER_3D = (3.46, BLIND), (1.73, BLIND)
 FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
 # ADMM iterations, always all of them. Non-linear, from 100 to 120 the NRMSE only falls 0.02 in COSMOS and up to 0.14 in
 # Sim2. No stop when the NRMSE rises: in linear Sim2 it rises at the start and then falls to the end.
@@ -147,16 +157,23 @@ def mu_from_phase(datos, nonlinear, alpha, sigma):
     return (alpha / sigma) ** 2 * phase_error(datos) / scale
 
 
-def pick_alpha_mu(a, datos, nonlinear):
-    """(alphas, mu). By default the alpha of the network and `mu_from_phase`; with --search, --targets or --alphas,
-    `mu_rule`. --mu overrides either."""
+def network_defaults(weights, subject, datos, nonlinear, other):
+    """(alpha, mu) with nothing but the network and the subject; `other` is the (alpha, noise) of a network without its own."""
+    name = Path(weights).name
+    if name == AUTHORS:
+        return AUTHORS_ALPHA, mu_rule(datos, nonlinear) / MU_TILDE * AUTHORS_MU[subject]
+    if name not in NETWORKS:
+        print(f"NOTICE: {name} has no alpha of its own yet; using that of another network, {other[0]:g} (provisional)", flush=True)
+    alpha, sigma = NETWORKS.get(name, other)
+    return alpha, mu_from_phase(datos, nonlinear, alpha, sigma)
+
+
+def pick_alpha_mu(a, subject, datos, nonlinear):
+    """(alphas, mu). By default `network_defaults`; with --search, --targets or --alphas, `mu_rule`. --mu overrides either."""
     if a.search or a.targets is not None or a.alphas is not None:
         return a.alphas, a.mu if a.mu is not None else mu_rule(datos, nonlinear)
-    name = Path(a.weights).name
-    if name not in NETWORKS:
-        raise SystemExit(f"{name}: not in NETWORKS (alpha, training noise); use --search, --targets or --alphas")
-    alpha, sigma = NETWORKS[name]
-    return str(alpha), a.mu if a.mu is not None else mu_from_phase(datos, nonlinear, alpha, sigma)
+    alpha, mu = network_defaults(a.weights, subject, datos, nonlinear, OTHER_2D)
+    return str(alpha), a.mu if a.mu is not None else mu
 
 
 def mu2_rule(datos, nonlinear):
@@ -224,7 +241,7 @@ def reusable_nrmse(row, iters, nonlinear, nmapg_cap):
 def run_subject(a, regularizer, subject, device):
     datos = load_subject(subject)
     nonlinear = a.data_model == "nonlinear"
-    alphas, mu = pick_alpha_mu(a, datos, nonlinear)
+    alphas, mu = pick_alpha_mu(a, subject, datos, nonlinear)
     # datos_modelo and fase_por_ppm are Training-TDV's names ("nolineal" is its value)
     extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
     extra_admm["mu2"] = mu2_rule(datos, nonlinear)
@@ -259,6 +276,8 @@ def run_subject(a, regularizer, subject, device):
         v = known(target)
         need_chi = save and chi_dir is not None and not chi_file(target).is_file()
         if v is not None and not need_chi:
+            if save and chi_dir is not None:
+                print("already there:", chi_file(target).with_suffix(".png"), flush=True)
             return v if math.isfinite(v) else math.inf
         admm_target = target
         if nonlinear:
@@ -291,9 +310,10 @@ def run_subject(a, regularizer, subject, device):
         if save and chi_dir is not None:
             chi_dir.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(chi_file(target), chi=r["chi"].astype(np.float32), target=target, mu=mu,
-                                alpha=r["alpha"], nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
+                                alpha=r["alpha"], lam=1.0, nrmse_pct=row["nrmse_pct"], xsim=row["xsim"],
                                 weights=a.weights)
-            print("figure:", guarda_figura(r["chi"], datos, chi_file(target), titulo_de(chi_file(target), m)), flush=True)
+            print("figure:", guarda_figura(r["chi"], datos, chi_file(target), titulo_de(chi_file(target), m),
+                                           r["alpha"], mu, 1.0), flush=True)
         print(f"{a.label} {subject} {a.data_model} target={target:g} mu={mu:g} | NRMSE "
               f"{row['nrmse_pct']:.2f} % (t={r['it_min']}, {r['motivo']}) XSIM {row['xsim']:.4f} "
               f"HFEN {row['hfen_pct']:.2f} % | nmAPG {row['nmapg_iters_mean']:.1f} mean iterations, "

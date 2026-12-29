@@ -18,10 +18,14 @@ def test_guarda_figura():
     chi = gt + 0.01
     copia = chi.copy()
     with tempfile.TemporaryDirectory() as d:
-        png = ver_chi.guarda_figura(chi, datos, Path(d) / "a2.45_it100.npz", "titulo")
+        png = ver_chi.guarda_figura(chi, datos, Path(d) / "a2.45_it100.npz", "titulo", 2.45, 0.000502, 0.125)
         assert png == Path(d) / "a2.45_it100.png"
         assert Image.open(png).size[0] > 500
     assert np.array_equal(chi, copia)
+
+
+def test_pie():
+    assert ver_chi.pie_de(1.73, 0.000502, 0.125) == "α 1.73 · μ 0.000502 · λ 0.125"
 
 
 def test_sujeto_de_la_ruta():
