@@ -80,7 +80,7 @@ BSDS500 (entrenamiento 2D) se descarga solo y BSD68 está en el repo. Los demás
 1. **Tweedie** (pre-entrenamiento, 50 000 pasos): la red aprende a que un paso de gradiente, y − ∇R(y), devuelva la
    imagen limpia. Sólo deja un punto de partida estable.
 2. **Ajuste de α y s** (5 épocas): con la red fija, se ajustan sus dos escalares.
-3. **Bilevel** (2D: 100 + 200 + 20 épocas; 3D: 100 + 200): se entrena toda la red para que el minimizador de
+3. **Bilevel** (2D: 100 + 200 + 20 épocas; 3D: 25 + 25): se entrena toda la red para que el minimizador de
    ½‖x − y‖² + R(x) se parezca a la imagen limpia.
 
 La pauta de entrenamiento (qué entrena cada fase, por cuánto y con qué lr) es `TRAINING_PLAN`, al comienzo del archivo.

@@ -38,7 +38,7 @@ else:
     device = "cpu"
 
 # The training plan: what each of the three phases trains, for how long and with which learning rate.
-# Each value was measured and this is the only place that sets them. The data (crop, batch) and the
+# This is the only place that sets them. The data (crop, batch) and the
 # lower-level solver are set where they are used, below.
 TRAINING_PLAN = dict(
     version="r2",  # tag in the output names
@@ -59,10 +59,12 @@ TRAINING_PLAN = dict(
     fitting_epochs=5,  # it only sets a stable start: alpha and s stop moving by then, in 2D and 3D
     fitting_lr=0.005,
     fitting_lr_decay=0.9,  # per epoch
-    # 3. bilevel: every parameter, in stages (epochs, lower-level nmAPG tol, bf16 solver)
+    # 3. bilevel: every parameter, in stages (epochs, lower-level nmAPG tol, bf16 solver). The lr is constant and
+    # decays to lr/10 over the last stage
     lr=1e-4,
     jacobian_weight=1e-4,  # weight of the Jacobian regularization of the bilevel
     stages=((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False)),
+    stages_3d=((25, 1e-3, True), (25, 1e-3, False)),  # no third stage: past epoch 25 the QSM got worse (contexto.md)
     val_every_epochs=25,  # bilevel validation (and at the end); the best one is kept
 )
 
@@ -317,11 +319,10 @@ else:
     wandb_min.close(fit_run)
     torch.save(regularizer.state_dict(), fitting_file)
 
-# bilevel training: the stages of the plan; the lr is constant in the first two and decays to lr/10 over the last.
-# 3D: only the first two, so the lr stays constant
+# bilevel training: the stages of the plan; the lr is constant and decays to lr/10 over the last one
 
 per_epoch = len(train_dataloader)
-plan_stages = TRAINING_PLAN["stages"][:2] if is3d else TRAINING_PLAN["stages"]
+plan_stages = TRAINING_PLAN["stages_3d" if is3d else "stages"]
 stage_ends = np.cumsum([epochs for epochs, _, _ in plan_stages]) * per_epoch
 stages = [(int(end), tol, bf16) for end, (_, tol, bf16) in zip(stage_ends, plan_stages)]
 for p in regularizer.parameters():
@@ -350,7 +351,7 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     sigma_range=sigma_range,
     sigma_val=sigma_val,
     stages=stages,
-    lower_lr_from=None if is3d else int(stage_ends[1]),
+    lower_lr_from=int(stage_ends[-2]),
     val_every_iterations=TRAINING_PLAN["val_every_epochs"] * per_epoch,
     wandb_run=run,
     channels_last=True,

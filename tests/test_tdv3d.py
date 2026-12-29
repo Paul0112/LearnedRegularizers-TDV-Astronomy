@@ -414,6 +414,19 @@ def test_masked_training_3d_cpu():
         assert not torch.equal(masked[0], train(phase, x * m)[0]), phase
 
 
+
+def test_plan_3d():
+    # author, 29-12: 3D bilevel of 25 epochs (stage a, bf16) + 25 (stage b, TF32) with the lr decaying over b, no stage c;
+    # 2D keeps its three stages. The plan is read from the source: importing the script would start a training
+    import ast
+
+    with open(os.path.join(ROOT, "training_bilevel.py")) as f:
+        call = next(n.value for n in ast.parse(f.read()).body
+                    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TRAINING_PLAN")
+    plan = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+    assert plan["stages_3d"] == ((25, 1e-3, True), (25, 1e-3, False))
+    assert plan["stages"] == ((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False))
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
