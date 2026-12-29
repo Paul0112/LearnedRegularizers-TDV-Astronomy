@@ -38,6 +38,7 @@ def nmAPG(
     delta: float = 0.1,  # line search parameter
     eta: float = 0.8,  # line search parameter
     verbose: bool = False,  # set to True for some debug prints
+    max_ls: int = 150,  # maximal number of trials in each line search (1: the step is taken without checking it)
 ):
     """
     Algorithm 4: nonmonotone APG with line search
@@ -98,7 +99,7 @@ def nmAPG(
         idx_sub = torch.arange(0, idx.shape[0], device=x.device)
         energy_new = energy.clone()
         dx = z[idx] - x_bar[idx]
-        for ii in range(150):
+        for ii in range(max_ls):
             z[idx_search] = (
                 x_bar[idx_search] - grad[idx_search] / L[idx_search]
             )  # Eq 151, 1/L = alpha_y
@@ -143,7 +144,7 @@ def nmAPG(
             L_old.copy_(L)
 
             # Line search on v
-            for ii in range(150):
+            for ii in range(max_ls):
                 v = x[idx_idx2] - gradx / L[idx_idx2]
                 dx = v - x[idx_idx2]
                 bound = c[idx_idx2, *nones] - delta * (dx * dx).sum(
@@ -214,6 +215,7 @@ def reconstruct_nmAPG(
     verbose=False,  # set to True for some debug prints
     return_stats=False,  # return some statistics (like number of used iterations, estimated local Lipschitz constant etc) in addition to the reconstruction
     bf16=False,  # run g and grad of the regularizer under bfloat16 autocast (outputs cast back to the dtype of x)
+    max_ls=150,  # maximal number of trials in each line search of the nmAPG
 ):
     """wrapper for nmAPG"""
 
@@ -283,6 +285,7 @@ def reconstruct_nmAPG(
         L_init=1 / step_size,
         tol=tol,
         verbose=verbose,
+        max_ls=max_ls,
     )
     stats = dict(L=L.detach(), steps=steps, converged=converged)
     if return_stats:

@@ -169,6 +169,9 @@ wandb/
 
 # QSM reconstructions (large .npz, local) and run logs
 reconstrucciones_qsm/
+resultados_qsm/
+admm_3d_chi/
+admm_3d.jsonl
 log_training_*.log
 entrenamiento_final/salida_*.log
 *.err

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The three final 2D checkpoints, in series on GPU 0 / CPUs 0-15 (AGENTS.md),
+# The three final 2D checkpoints, in series on GPU 0 / CPUs 0-15,
 # with the recipe of training_bilevel.py (RECIPE; ciego_b is the default noise since 23-12):
 #   ciego_a: sigma uniform in [15, 35]/255 (the noise the denoiser sees in the ADMM, 13-37/255);
 #   ciego_b: sigma uniform in [10, 40]/255 (a wider reference);

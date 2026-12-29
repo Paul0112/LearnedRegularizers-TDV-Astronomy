@@ -49,8 +49,8 @@ No sobrescribe: si una salida ya existe en `weights/`, se detiene (la red 2D inc
 # 2D, corte a corte; sin --targets busca el mejor target contra la referencia
 CUDA_VISIBLE_DEVICES=0 python qsm_tdv2d.py --subject cosmos --targets 0.06
 
-# 3D, el volumen entero, término de datos no lineal
-CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45
+# 3D, el volumen entero, término de datos no lineal (α y lam son constantes de la red: éstas, las de la época 25)
+CUDA_VISIBLE_DEVICES=0 python qsm_tdv3d.py --pesos RED_3D.pt --sujeto cosmos --alpha 2.45 --lam 0.125
 ```
 
 ## Evaluar el denoiser en BSD68
@@ -65,7 +65,7 @@ python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denois
 - `TDV_bilevel_{JFB,IFT}_for_Denoising.pt` y `TDV_fitted_parameters_with_IFT_for_Denoising.pt`: los de los autores.
 - `TDV_bilevel_JFB_for_Denoising_blind10-40_seed0_r2.pt`: nuestra red 2D final, la que usa `qsm_tdv2d.py`.
 - `weights/bilevel_Denoising3D/`: redes 3D (ruido ciego σ 10–40). QSM en COSMOS, no lineal, cada una en su mejor fuerza (NRMSE / XSIM;
-  un sujeto y una semilla, `docs/DUDAS.md`, punto 112):
+  un sujeto y una semilla):
 
 | Archivo (`TDV_bilevel_JFB_for_Denoising3D_blind10-40_3d_…`) | Red | COSMOS |
 |---|---|---|
@@ -77,7 +77,7 @@ python variational_reconstruction.py --sigma 25 --weights weights/bilevel_Denois
 
 - `priors/tdv/`: la red, 2D y 3D. `evaluation/nmAPG.py`: el solver. `training_methods/`: Tweedie y bilevel.
 - `ddr/`: el ADMM, los sujetos, las métricas (`qsm3d.py`) y los cubos 3D (`data3d.py`), copiados de Training-TDV (`ecbc48a`).
-- `docs/DUDAS.md`: bitácora de lo medido y lo descartado. `tests/`: cada archivo se corre con `python tests/<archivo>.py`, en CPU.
+- `contexto.md`: qué se probó y qué no funcionó. `AGENTS.md`: reglas para agentes. `tests/`: cada archivo se corre con `python tests/<archivo>.py`, en CPU.
 
 ## Cita
 

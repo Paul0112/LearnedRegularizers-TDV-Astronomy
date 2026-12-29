@@ -9,8 +9,8 @@ along the third axis (the axial slices of Training-TDV's 2D priors) and solved w
 
 where v = alpha * M * (chi + s) is the ADMM iterate brought to the regularizer's scale by
 alpha = target / std(chi_0 in the mask) (as in Training-TDV). nmAPG runs at tol 1e-2, warm-started
-from the previous ADMM iteration's minimizer of the same slice, with at most 10 steps in both data
-models (author, 23-12: without the cap the ADMM oscillates; the cause is unknown).
+from the previous ADMM iteration's minimizer of the same slice, with at most 2 steps, a single trial per
+line search and the network in bf16 (author, 29-12: always the fast ADMM; see the constants).
 
 Modes (default: search the target from --search_start, see `search`): --targets (grid),
 --alphas (grid of fixed alphas). Every point appends one JSON line to --output; points already there
@@ -47,20 +47,22 @@ MU_TILDE = 0.008
 FASE = {"cosmos": qsm3d.FASE_POR_PPM_COSMOS, "sim2": qsm3d.FASE_POR_PPM_SIM2}
 # ADMM iterations: linear stops after 2 consecutive NRMSE rises (Training-TDV's protocol, only to
 # compare networks); non-linear improves with every iteration, so it runs to the cap.
-ADMM_ITER = {"linear": 100, "nonlinear": 300}
+ADMM_ITER = {"linear": 100, "nonlinear": 120}
 RISES = {"linear": 2, "nonlinear": 0}  # consecutive NRMSE rises that stop the ADMM (0: never)
 CROP_MARGIN = 16
 NMAPG_STEP = 1e-1
 NMAPG_TOL = 1e-2
-# nmAPG step cap per data model: 10 steps from the warm start in both (author, 23-12). Without it the
-# ADMM oscillates: COSMOS non-linear 28.18 % / 0.812 in 63 min against 26.92 % / 0.828 in 12 min with the
-# cap (DUDAS.md points 95-96, authors' network only). The cause is unknown (a non-convex prox is one
-# hypothesis).
-NMAPG_MAX_ITER = {"linear": 10, "nonlinear": 10}
+# The fast ADMM (29-12, authors' network). Non-linear: COSMOS 26.82 % / 0.828 in 92 s against 26.91 % / 0.828 in
+# 540 s; Sim2 31.22 % / 0.867 in 170 s against 31.18 % / 0.868 in 1 609 s. Linear: COSMOS 26.82 % / 0.828 in 78 s
+# against 263 s.
+# - nmAPG steps per call: 2, 3, 5 and 10 give the same image, 1 is worse (28.53 / 0.803) and 80 oscillates.
+# - Line search: one trial. Near convergence the descent it asks for is below the rounding of the energy and it
+#   retries up to 150 times: ~250 energies per ADMM iteration instead of ~7.
+NMAPG_MAX_ITER = {"linear": 2, "nonlinear": 2}
+NMAPG_MAX_LS = 1
 # Target search to +-1 % NRMSE: steps of sqrt(2) in the target, the vertex of a parabola in
 # log(target) only if it predicts > SEARCH_GAIN_PP; the non-linear model ranks the candidates at
-# SEARCH_ITER_NONLINEAR iterations (deterministic: equal to that iteration of a 300-iteration run)
-# and runs only the best to ADMM_ITER
+# SEARCH_ITER_NONLINEAR iterations and runs only the best to ADMM_ITER
 SEARCH_STEP = 2.0 ** 0.5
 SEARCH_GAIN_PP = 0.5
 SEARCH_ITER_NONLINEAR = 100
@@ -98,6 +100,16 @@ def mu_rule(datos, nonlinear):
     return MU_TILDE * float(W2[datos["mascara"].astype(bool)].mean())
 
 
+def mu2_rule(datos, nonlinear):
+    """Weight of the data split. It does not move the fixed points, only how fast they are reached. Non-linear: 1.5 *
+    median of W^2 (max 1) in the mask, 0.10 in COSMOS and 0.23 in Sim2; with 1 COSMOS needs 4 times the
+    iterations, and in Sim2 0.1 diverges. Linear: 1, already about the median of its W^2 (mean ~1)."""
+    if not nonlinear:
+        return qsm3d.MU2
+    W2 = datos["W2"].astype(np.float64)
+    return 1.5 * float(np.median(W2[datos["mascara"].astype(bool)] / W2.max()))
+
+
 def variational_denoiser(regularizer, max_iter, tol, log):
     """v [Z, Y, X] -> argmin 1/2||x - v||^2 + R(x), slice by slice along X, with nmAPG started from
     the previous call's minimizer. `log` gets one dict per call (nmAPG iterations, all converged)."""
@@ -127,7 +139,7 @@ def variational_denoiser(regularizer, max_iter, tol, log):
         x0 = y if state["z"] is None else state["z"]
         with torch.no_grad():
             z, st = reconstruct_nmAPG(y, physics, data_fidelity, regularizer, 1.0, NMAPG_STEP,
-                                      max_iter, tol, x_init=x0, return_stats=True)
+                                      max_iter, tol, x_init=x0, return_stats=True, bf16=True, max_ls=NMAPG_MAX_LS)
         log.append({"iters": int(st["steps"]) + 1, "converged": bool(st["converged"].all())})
         state["z"] = z
         out = torch.zeros_like(y_all)
@@ -156,6 +168,7 @@ def run_subject(a, regularizer, subject, device):
     mu = a.mu if a.mu is not None else mu_rule(datos, nonlinear)
     # datos_modelo and fase_por_ppm are Training-TDV's names ("nolineal" is its value)
     extra_admm = {"datos_modelo": "nolineal", "fase_por_ppm": FASE[subject]} if nonlinear else {}
+    extra_admm["mu2"] = mu2_rule(datos, nonlinear)
 
     final_iter = ADMM_ITER[a.data_model]
 
@@ -207,7 +220,7 @@ def run_subject(a, regularizer, subject, device):
         m = qsm3d.metricas_chi(r["chi"], datos)
         row = {
             "label": a.label, "weights": a.weights, "subject": subject, "target": target,
-            "mu": mu, "alpha": r["alpha"], "stop_reason": r["motivo"],
+            "mu": mu, "mu2": extra_admm["mu2"], "alpha": r["alpha"], "stop_reason": r["motivo"],
             "data_model": a.data_model, "admm_target": admm_target, "max_iter": iters,
             "nmapg_max_iter": NMAPG_MAX_ITER[a.data_model],
             "iterations": r["iteraciones"], "it_min": r["it_min"],
@@ -296,11 +309,7 @@ def main():
     a.label = a.label or Path(a.weights).stem
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    # deterministic cuDNN/cuBLAS (no benchmark): the same run gives the same NRMSE
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = True
-    torch.use_deterministic_algorithms(True, warn_only=True)
+    torch.backends.cudnn.benchmark = True  # faster, not bit-reproducible
     regularizer = load_tdv(a.weights, device)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     for subject in a.subject.split(","):

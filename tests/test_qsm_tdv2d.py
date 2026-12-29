@@ -85,9 +85,40 @@ def test_mu_rule():
     assert abs(q.mu_rule(datos, True) - q.MU_TILDE * 12 / 8 / 100) < 1e-12
 
 
-def test_nmapg_cap_10_in_both_models():
-    # author, 23-12: nmAPG at most 10 steps per ADMM iteration in linear and non-linear
-    assert q.NMAPG_MAX_ITER == {"linear": 10, "nonlinear": 10}
+def test_mu2_rule():
+    # non-linear: 1.5 * the median inside the mask of W^2 with max 1 (the max counts outside the mask too); linear: 1
+    W2 = np.ones((4, 4, 2), dtype=np.float32)
+    W2[0, 0, 0] = 5.0
+    W2[3, 3, 1] = 100.0
+    mask = np.zeros(W2.shape, dtype=bool)
+    mask[:2, :2, :] = True
+    datos = {"W2": W2, "mascara": mask}
+    assert abs(q.mu2_rule(datos, True) - 1.5 / 100) < 1e-12
+    assert q.mu2_rule(datos, False) == 1.0
+
+
+def test_fast_admm_in_both_models():
+    # author, 29-12: always the fast ADMM (it replaces the cap of 10 steps of 23-12)
+    assert q.NMAPG_MAX_ITER == {"linear": 2, "nonlinear": 2} and q.NMAPG_MAX_LS == 1
+
+
+def test_max_ls_caps_the_energies():
+    # a condition that never holds (an energy that grows at every call): max_ls trials per line search; the default is 150
+    from evaluation.nmAPG import nmAPG
+
+    def energies(**kw):
+        n = [0]
+
+        def f(x, y, sigma):
+            n[0] += 1
+            return torch.full((x.shape[0],), float(n[0]))
+
+        nmAPG(torch.ones(1, 1, 4, 4), torch.zeros(1, 1, 4, 4), f, lambda x, y, s: x, lambda x, y, s: (f(x, y, s), x),
+              max_iter=1, **kw)
+        return n[0]
+
+    assert energies(max_ls=1) == 4  # c, the one with the gradient and one per line search
+    assert energies() == 2 + 2 * 150
 
 
 def test_rows_reused_only_with_the_same_nmapg_cap():

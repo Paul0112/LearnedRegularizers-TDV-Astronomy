@@ -1,8 +1,8 @@
 """ADMM no lineal de QSM con el TDV 3D de denoiser: un solo problema, el volumen entero (caja del cerebro + 16 vóxeles).
-Igual a qsm_tdv2d.py salvo eso: tope de 10 pasos de nmAPG en caliente, tol 1e-2, λ = 1, μ por mu_rule. α fijo.
-Copia de pruebas-prior-qsm/admm_3d.py: sólo cambian los imports.
+Igual a qsm_tdv2d.py salvo eso: el mismo ADMM rápido (tope 2, un intento por búsqueda, bf16, μ₂ por mu2_rule), μ por mu_rule. α fijo.
+COSMOS, época 25: 29.26 % / 0.819 en 228 s, contra 29.30 % / 0.820 en 2 039 s de antes.
 
-    CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --pesos X.pt --sujeto cosmos --alpha 3.46 [--iters 300]
+    CUDA_VISIBLE_DEVICES=1 taskset -c 16-31 .venv/bin/python qsm_tdv3d.py --pesos X.pt --sujeto cosmos --alpha 2.45 --lam 0.125
 """
 import argparse
 import json
@@ -33,7 +33,7 @@ def carga_red(pesos, device):
     return red.eval().to(memory_format=torch.channels_last_3d)
 
 
-def denoiser_3d(red, tope, tol, log, bf16=False, margen=MARGEN):
+def denoiser_3d(red, tope, tol, log, margen=MARGEN):
     """v [Z, Y, X] -> argmin ½‖x − v‖² + R(x) sobre la caja de v ≠ 0 + margen, desde la salida anterior."""
     fisica, dato = Denoising(), L2(sigma=1.0)
     est = {"z": None, "caja": None}
@@ -46,7 +46,8 @@ def denoiser_3d(red, tope, tol, log, bf16=False, margen=MARGEN):
         y = v[est["caja"]][None, None].contiguous(memory_format=torch.channels_last_3d)
         with torch.no_grad():
             z, st = reconstruct_nmAPG(y, fisica, dato, red, 1.0, qsm_tdv2d.NMAPG_STEP, tope, tol,
-                                      x_init=y if est["z"] is None else est["z"], return_stats=True, bf16=bf16)
+                                      x_init=y if est["z"] is None else est["z"], return_stats=True,
+                                      bf16=True, max_ls=qsm_tdv2d.NMAPG_MAX_LS)
         log.append({"iters": int(st["steps"]) + 1, "converged": bool(st["converged"].all())})
         est["z"] = z
         out = torch.zeros_like(v)
@@ -57,7 +58,8 @@ def denoiser_3d(red, tope, tol, log, bf16=False, margen=MARGEN):
 
 def corre(den, sujeto, alpha, mu_tilde, iters, device, al_iterar=None):
     datos = qsm_tdv2d.load_subject(sujeto)
-    extra = {"datos_modelo": "nolineal", "fase_por_ppm": qsm_tdv2d.FASE[sujeto], "device": device, "tol": -math.inf}
+    extra = {"datos_modelo": "nolineal", "fase_por_ppm": qsm_tdv2d.FASE[sujeto], "device": device, "tol": -math.inf,
+             "mu2": qsm_tdv2d.mu2_rule(datos, True)}
     mu = qsm_tdv2d.mu_rule(datos, True) * mu_tilde / qsm_tdv2d.MU_TILDE
     # alpha es lineal en el target: el alpha de target 1 da el target que hace falta
     uno = qsm3d.admm_wtdv([lambda v: v], datos, mu=mu, target_std=1.0, max_iter=1, **extra)["alpha"]
@@ -72,16 +74,16 @@ if __name__ == "__main__":
     p.add_argument("--alpha", type=float, required=True, help="ppm -> entrada de la red")
     p.add_argument("--mu_tilde", type=float, default=0.008)
     p.add_argument("--lam", type=float, default=1.0, help="multiplica R; lo que cuenta es lam·mu_tilde")
-    p.add_argument("--iters", type=int, default=300)
-    p.add_argument("--tope", type=int, default=10)
-    p.add_argument("--bf16", action="store_true", help="la red en bf16 dentro de nmAPG")
+    p.add_argument("--iters", type=int, default=qsm_tdv2d.ADMM_ITER["nonlinear"])
+    p.add_argument("--tope", type=int, default=qsm_tdv2d.NMAPG_MAX_ITER["nonlinear"], help="pasos de nmAPG por vuelta; con lam 0.125 basta 1 (COSMOS: 29.15 / 0.820 en 123 s)")
     p.add_argument("--salida", type=Path, default=Path("admm_3d.jsonl"))
     a = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    torch.backends.cudnn.benchmark = True
     log = []
     red = carga_red(a.pesos, device)
     red.alpha.data += math.log(a.lam)  # R̃ = e^(alpha − 2s)·R(e^s x)
-    den = denoiser_3d(red, a.tope, 1e-2, log, a.bf16)
+    den = denoiser_3d(red, a.tope, 1e-2, log)
     t0 = time.time()
     marca = {}
 
