@@ -89,9 +89,10 @@ class BrainVal(torch.utils.data.Dataset):
         return (x - c) * m, m
 
 
-def get_ldm3d_val(eval_list="lista_eval.txt", root=ROOT):
-    """Fixed 128^3 crops of the eval volumes, as (M*(v - c), M) pairs: PSNR is measured inside the brain."""
-    subjects = _subjects(eval_list)
+def get_ldm3d_val(volumes=None, eval_list="lista_eval.txt", root=ROOT):
+    """Fixed 128^3 crops of the eval volumes, as (M*(v - c), M) pairs: PSNR is measured inside the brain.
+    volumes: only the first ones of the list (None: the 12)."""
+    subjects = _subjects(eval_list)[:volumes]
     return BrainVal(data3d.VolumeDataset3D.from_root(
         root, "val", names=subjects, mascaras=root / "mascaras" / "val"
     ))

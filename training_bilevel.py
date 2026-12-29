@@ -53,7 +53,7 @@ TRAINING_PLAN = dict(
     pretrain_lr=(5e-4, 1e-4),  # start, end
     pretrain_weight_decay=0,
     pretrain_val_every=220,  # validation interval of the Tweedie (it does not select: the last iteration is kept)
-    pretrain_val_every_3d=2500,  # idem in 3D: validating the 12 volumes of 128^3 is expensive
+    pretrain_val_every_3d=2500,  # idem in 3D
     score_sigma=3e-2,  # noise of the Tweedie with --noise fixed (blind: the range of the flags)
     scale_init=1.0,  # initial s (log scale)
     # 2. alpha/scale fitting: only alpha and s are trained
@@ -69,8 +69,14 @@ TRAINING_PLAN = dict(
     stages=((100, 1e-3, True), (200, 1e-3, False), (20, 1e-4, False)),
     stages_3d=((25, 1e-3, True), (25, 1e-3, False)),  # no third stage: past epoch 25 the QSM got worse (contexto.md)
     val_every_epochs=25,  # bilevel validation (and at the end); the best one is kept
-    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~4 min, a bit less than one epoch (the PSNR validation
-    # takes over an hour). 2D: an epoch lasts under a minute, so only with each validation
+    val_tol=1e-4,  # nmAPG tol of the fitting and bilevel validations, always in TF32
+    # 3D: the first 3 volumes of the list and the tol of the training, more often. With the 12 volumes and 1e-4
+    # each validation took from 1 to 3 hours; its PSNR is not comparable with that of the runs before 29-12-2026
+    val_every_epochs_3d=5,
+    val_volumes_3d=3,
+    val_tol_3d=1e-3,
+    # ADMM on COSMOS and Sim2 during the bilevel, only reported. 3D: ~4 min, a bit less than one epoch.
+    # 2D: an epoch lasts under a minute, so only with each validation
     qsm_every_epochs=25,
     qsm_every_epochs_3d=1,
 )
@@ -199,6 +205,7 @@ wandb_config = {**vars(inp), **{f"plan/{k}": v for k, v in TRAINING_PLAN.items()
 logger.info(f"load_pretrain: {load_pretrain}, load_parameter_fitting: {load_parameter_fitting}, lmbd: {lmbd}")
 
 physics, data_fidelity = get_operator(problem, device)
+tol_val = TRAINING_PLAN["val_tol_3d" if is3d else "val_tol"]
 # before any training: without the QSM data it fails here. The noise: the root mean square of sigma
 sigma_rms = rms(sigma_range, zones) if blind else 25.5 / 255
 evaluate_qsm = None if inp.only_pretrain else qsm_tdv3d.evaluador(is3d, sigma_rms)
@@ -239,7 +246,7 @@ elif is3d:
         get_ldm3d_train(PATCH_3D, BATCH_3D, POOL_3D, border_fraction=inp.border_fraction),
         batch_size=BATCH_3D, shuffle=False, drop_last=True, num_workers=8,
     )
-    val_set = get_ldm3d_val()  # 12 volumes of 128^3, items (M * (v - c), M)
+    val_set = get_ldm3d_val(TRAINING_PLAN["val_volumes_3d"])  # volumes of 128^3, items (M * (v - c), M)
     # alpha/scale fitting and bilevel: the 2D epoch (45 batches of 8), each one a fresh random draw of cubes
     # from the same pool (indexing the brains again would take minutes)
     FIT_BATCH_3D, FIT_STEPS_3D = 8, 45
@@ -314,7 +321,7 @@ else:
         lower_level_step_size=1e-1,
         lower_level_max_iter=1500,
         lower_level_tol_train=TRAINING_PLAN["fitting_tol"],
-        lower_level_tol_val=1e-4,
+        lower_level_tol_val=tol_val,
         lr=TRAINING_PLAN["fitting_lr"],
         momentum_optim=(0.5, 0.9),
         adabelief=TRAINING_PLAN["adabelief"],
@@ -353,7 +360,7 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     mode=hypergradient_computation,
     lower_level_step_size=1e-1,
     lower_level_max_iter=1500,
-    lower_level_tol_val=1e-4,
+    lower_level_tol_val=tol_val,
     lr=TRAINING_PLAN["lr"],
     reg=True,
     reg_batch=2 if is3d else None,  # 3D: the batch of 8 cubes does not fit in 16 GB at once
@@ -367,7 +374,7 @@ regularizer, loss_train, loss_val, psnr_train, psnr_val = bilevel_training(
     sigma_val=sigma_val,
     stages=stages,
     lower_lr_from=int(stage_ends[-2]),
-    val_every_iterations=TRAINING_PLAN["val_every_epochs"] * per_epoch,
+    val_every_iterations=TRAINING_PLAN["val_every_epochs_3d" if is3d else "val_every_epochs"] * per_epoch,
     wandb_run=run,
     channels_last=True,
     savestr=bilevel_prefix,

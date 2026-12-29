@@ -22,12 +22,12 @@ def calls_of(problem):
 
     def fake(regularizer, *args, **kw):
         calls.append({"args": args, **kw})
-        return regularizer if len(calls) == 1 else (regularizer, [], [], [], [])
+        return regularizer if "lr_end" in kw else (regularizer, [], [], [], [])
 
     data = torch.utils.data.TensorDataset(torch.zeros(400, 1))
     changes = [(score_training, "score_training_iterations", fake), (tdv.bilevel_training, "bilevel_training", fake),
                (tdv.datasets, "get_dataset", lambda *a, **k: data), (tdv.ldm3d, "get_ldm3d_train", lambda *a, **k: data),
-               (tdv.ldm3d, "get_ldm3d_val", lambda *a, **k: data),
+               (tdv.ldm3d, "get_ldm3d_val", lambda volumes: calls.append(volumes) or data),
                (qsm_tdv3d, "evaluador", lambda is3d, sigma: (is3d, sigma))]
     before, argv, cwd = [(o, n, getattr(o, n)) for o, n, _ in changes], sys.argv, os.getcwd()
     with tempfile.TemporaryDirectory() as d:
@@ -46,15 +46,20 @@ def calls_of(problem):
 
 
 def check(problem, stages, lower_lr_from, qsm_every):
-    tweedie, fitting, bilevel = calls_of(problem)
+    *volumes, tweedie, fitting, bilevel = calls_of(problem)
+    is3d = problem == "Denoising3D"
+    assert volumes == ([3] if is3d else [])
+    for phase in (fitting, bilevel):  # 3D (author, 29-12): 3 volumes and tol 1e-3, every 5 epochs
+        assert phase["lower_level_tol_val"] == (1e-3 if is3d else 1e-4)
     assert tweedie["args"][2] == 50000 and (tweedie["lr"], tweedie["lr_end"]) == (5e-4, 1e-4)
     assert (fitting["mode"], fitting["epochs"], fitting["lr"]) == ("IFT", 5, 0.005)
     assert tweedie["zones"] and fitting["zones"] and bilevel["zones"]  # the default noise, in every phase
     assert bilevel["stages"] == stages, bilevel["stages"]
     assert bilevel["lower_lr_from"] == lower_lr_from and bilevel["lr"] == 1e-4 and bilevel["mode"] == "JFB"
-    assert bilevel["val_every_iterations"] == 25 * 45
-    is3d, sigma = bilevel["evaluate_qsm"]
-    assert is3d == (problem == "Denoising3D") and abs(255 * sigma - 23.26) < 0.01, sigma
+    assert bilevel["val_every_iterations"] == (5 if is3d else 25) * 45
+    assert bilevel["evaluate_qsm"][0] == is3d
+    sigma = bilevel["evaluate_qsm"][1]
+    assert abs(255 * sigma - 23.26) < 0.01, sigma
     assert bilevel["qsm_every_epochs"] == qsm_every and "evaluate_qsm" not in fitting
 
 

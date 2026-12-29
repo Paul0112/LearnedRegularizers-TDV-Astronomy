@@ -9,6 +9,7 @@ torch.set_num_threads(8)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tdv import wandb_min
+import tdv.bilevel_training as bt
 from tdv.bilevel_training import bilevel_training, lr_at
 from tdv.model import TDV
 from tdv.nmAPG import reconstruct_nmAPG
@@ -84,6 +85,20 @@ def test_fork_rng_and_iteration_stop():
     assert la == lb and torch.equal(ra, rb), "validation consumed the training RNG"
     assert len(va) == 4 and len(vb) == 2  # start + 3 iterations (cut in the middle of the second epoch); start + end
     _train(1000, lower_lr_from=2)
+
+
+def test_validation_solver():
+    # the validation uses its own tolerance and TF32, not those of the stage
+    seen, solve = [], bt.reconstruct_nmAPG
+    bt.reconstruct_nmAPG = lambda *a, **k: seen.append((k.get("return_stats", False), a[7], k.get("bf16", False))) or solve(*a, **k)
+    try:
+        physics, df = get_operator("Denoising", "cpu")
+        data = [torch.rand(1, 1, 16, 16)]
+        bilevel_training(model(), physics, df, 1.0, data, data, mode="JFB", lower_level_max_iter=3, device="cpu", lr=1e-3,
+                         stages=[(1, 1e-2, True)], val_every_iterations=1, lower_level_tol_val=1e-3)
+    finally:
+        bt.reconstruct_nmAPG = solve
+    assert seen == [(False, 1e-3, False), (True, 1e-2, True), (False, 1e-3, False)], seen
 
 
 def test_wandb_min():
