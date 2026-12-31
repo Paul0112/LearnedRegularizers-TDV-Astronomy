@@ -1,138 +1,58 @@
-"""
-Evaluation of a TDV checkpoint as a denoiser on BSD68 (Experiment 1 of the chapter).
-We solve the variational problem
-d(Hx,y)+lmbd*R(x)
-where d is the data fidelity term and R the regularizer, and report the mean PSNR.
-
-How to use it: section "Evaluar el denoiser en BSD68" of the readme.
-"""
-
-import os
+"""Reconstruct CBSD68 with an RGB P-L2 checkpoint, or BSD68 with a grayscale baseline."""
+import argparse
+import math
+from pathlib import Path
 
 import torch
-import argparse
-from tdv.model import TDV, k1_norm_for
-from tdv.parameter_learning_wrapper import ParameterLearningWrapper
-from tdv.operators import get_evaluation_setting
+from tdv.datasets import get_dataset
 from tdv.evaluate import evaluate
-from deepinv.utils.plotting import plot
-from deepinv.physics import GaussianNoise
-import logging
-import datetime
-
-if torch.backends.mps.is_available():
-    # mps backend is used in Apple Silicon chips
-    device = "mps"
-elif torch.cuda.is_available():
-    device = "cuda"
-else:
-    device = "cpu"
-
-torch.random.manual_seed(1)  # make results deterministic
-
-parser = argparse.ArgumentParser(description="Choosing evaluation setting")
-parser.add_argument("--evaluation_mode", type=str, default="IFT")
-parser.add_argument("--problem", type=str, default="Denoising")
-parser.add_argument("--regularizer_name", type=str, default="TDV")
-# "True"/"False" as text (with type=bool any non-empty text, "False" included, was True)
-parser.add_argument("--only_first", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
-parser.add_argument("--save_results", type=lambda s: s.lower() in ("true", "1", "yes"), default=False)
-# --sigma (0-255): test noise, lmbd stays 1 (blind use); --weights: checkpoint to load. Without them:
-# the chapter's setting (the operator's noise). Our TDV checkpoints (training_bilevel.py) have K1 spectral_joint;
-# the authors' files (named ..._for_<problem>.pt) the chapter's per-filter l2.
-parser.add_argument("--sigma", type=float, default=None)
-parser.add_argument("--weights", type=str, default=None)
-inp = parser.parse_args()
-
-problem = inp.problem  # Denoising
-evaluation_mode = inp.evaluation_mode  # IFT, JFB or Score
-regularizer_name = (
-    inp.regularizer_name
-)  # TDV
-only_first = inp.only_first
-save_results = inp.save_results  # If True, save the first 10 image reconstructions
-
-if save_results:
-    save_path = f"resultados/denoising/{evaluation_mode}"
-    space = evaluation_mode
-    logging_path = save_path + "/logging"
-    os.makedirs(save_path, exist_ok=True)
-    os.makedirs(logging_path, exist_ok=True)
-
-    logger = logging.getLogger(__name__)
-    logging.basicConfig(
-        filename=logging_path
-        + "/log_eval_"
-        + problem
-        + "_"
-        + regularizer_name
-        + "_"
-        + space
-        + "_"
-        + str(datetime.datetime.now())
-        + ".log",
-        level=logging.INFO,
-        format="%(asctime)s: %(message)s",
-    )
-    logger.info(f"Evaluation {regularizer_name} with {evaluation_mode} on {problem}!!!")
-
-# define regularizer
-assert regularizer_name == "TDV", "only the TDV regularizer is kept in this fork"
-config = dict(
-    in_channels=1,
-    num_features=32,
-    multiplier=1,
-    num_mb=3,
-    num_scales=3,
-    zero_mean=True,
-)
-reg = TDV(**config, k1_norm=k1_norm_for(inp.weights, problem)).to(device)
+from tdv.model import TDV, k1_norm_for
+from tdv.operators import get_operator
+from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 
 
-if inp.weights is not None:
-    weights = torch.load(inp.weights, map_location=device, weights_only=True)
-elif evaluation_mode == "Score":
-    weights = torch.load(
-        f"weights/score_parameter_fitting_for_{problem}/{regularizer_name}_fitted_parameters_with_IFT_for_{problem}.pt",
-        map_location=device,
-        weights_only=True,
-    )
-else:
-    weights = torch.load(
-        f"weights/bilevel_{problem}/{regularizer_name}_bilevel_{evaluation_mode}_for_{problem}.pt",
-        map_location=device,
-        weights_only=True,
-    )
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--weights", type=Path)
+    parser.add_argument("--evaluation_mode", choices=("IFT", "JFB", "Score"), default="IFT")
+    noise = parser.add_mutually_exclusive_group()
+    noise.add_argument("--peak", type=float, nargs="+")
+    noise.add_argument("--sigma", type=float, help="Gaussian sigma (0-255)")
+    parser.add_argument("--seed", type=int, default=1)
+    for name in ("only_first", "save_results"):
+        parser.add_argument("--" + name, nargs="?", const=True, default=False,
+                            type=lambda s: s.lower() in ("true", "1", "yes"))
+    args = parser.parse_args()
+    if args.peak and not all(0 < p < math.inf for p in args.peak):
+        parser.error("--peak requires finite positive values")
+    if args.weights is None:
+        if args.peak:
+            parser.error("Supply an RGB P-L2 checkpoint with --weights")
+        args.weights = (Path("weights/score_parameter_fitting_for_Denoising/TDV_fitted_parameters_with_IFT_for_Denoising.pt")
+                        if args.evaluation_mode == "Score" else
+                        Path(f"weights/bilevel_Denoising/TDV_bilevel_{args.evaluation_mode}_for_Denoising.pt"))
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    weights = torch.load(args.weights, map_location=device, weights_only=True)
+    channels = weights["regularizer.K1.weight"].shape[1]
+    if channels == 3 and args.sigma is None and args.peak is None:
+        args.peak = [50.]
+    reg = TDV(in_channels=channels, k1_norm=k1_norm_for(args.weights)).to(device)
+    model = ParameterLearningWrapper(reg, device=device)
+    model.load_state_dict(weights)
+    dataset = get_dataset("CBSD68" if channels == 3 else "BSD68")
+    physics, fidelity = get_operator("Denoising", device)
+    if args.sigma is not None:
+        physics.sigma = args.sigma / 255
+    for peak in args.peak or [None]:
+        torch.manual_seed(args.seed)
+        label = f"peak{peak:g}" if peak else f"sigma{physics.sigma * 255:g}"
+        print(label)
+        folder = Path("resultados/denoising") / args.weights.stem / label
+        if args.save_results:
+            folder.mkdir(parents=True, exist_ok=True)
+        evaluate(physics, fidelity, dataset, model, 1., 0.1, 1000, 1e-4, peak=peak, seed=args.seed,
+                 only_first=args.only_first, device=device, save_path=folder if args.save_results else None)
 
-regularizer = ParameterLearningWrapper(reg, device=device)
-regularizer.load_state_dict(weights)
-lmbd = 1.0
 
-# Define forward operator
-dataset, physics, data_fidelity = get_evaluation_setting(problem, device)
-if inp.sigma is not None:
-    assert problem == "Denoising", "--sigma is only defined for Denoising"
-    physics.noise_model = GaussianNoise(sigma=inp.sigma / 255)
-step_size = 1e-1  # step size in the solver
-max_iter = 1000  # maximum number of iterations in the solver
-tol = 1e-4  # tolerance for the relative error (stopping criterion)
-
-# Call unified evaluation routine
-mean_psnr, x_out, y_out, recon_out = evaluate(
-    physics=physics,
-    data_fidelity=data_fidelity,
-    dataset=dataset,
-    regularizer=regularizer,
-    lmbd=lmbd,
-    step_size=step_size,
-    max_iter=max_iter,
-    tol=tol,
-    only_first=only_first,
-    device=device,
-    verbose=True,
-    save_path=save_path if save_results else None,
-    logger=logger if save_results else None,
-)
-
-# plot ground truth, observation and reconstruction for the first image from the test dataset
-plot([x_out, y_out, recon_out])
+if __name__ == "__main__":
+    main()
