@@ -99,6 +99,5 @@ class ParamTracker:
             k1 = getattr(getattr(self.reg, "regularizer", None), "K1", None)
             if k1 is not None and hasattr(k1, "get_weight"):
                 weight = k1.get_weight().detach().double()
-                # joint_gain: 2D kernels (n = 256) or 3D (n = 32, 3D FFTs of 256^3 would be huge)
-                out["params/k1_joint_gain"] = float(joint_gain(weight, 256 if weight.ndim == 4 else 32))
+                out["params/k1_joint_gain"] = float(joint_gain(weight, 256))
         return out

@@ -167,15 +167,12 @@ doc/public/
 doc/*.json
 wandb/
 
-# everything a run writes but the weights: metrics (.jsonl) and logs, and the reconstructions (.npz)
+# everything a run writes but the weights: metrics (.jsonl) and logs, and reconstructions
 resultados/
 reconstrucciones/
 *.err
 
-# datos de datasets/ (~142 GB): sólo el README y los scripts están en git
+# Local images and temporary training state
 datasets/BSD68/
-datasets/ldm100k3d/
-datasets/shi2022/
-datasets/qsm_challenge2016/
-datasets/qsm_cosmos/
-datasets/qsm_sim2_me/
+weights/**/*_state.pt
+weights/**/*_state.tmp

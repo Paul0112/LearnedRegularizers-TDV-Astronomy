@@ -1,15 +1,13 @@
 [project]
-name = "tdv-qsm"
+name = "tdv-2d"
 version = "0.1.0"
-description = "TDV variacional como prior del ADMM de QSM (fork de LearnedRegularizers, Hertrich et al.)"
+description = "TDV variacional 2D para denoising Poisson (fork de LearnedRegularizers, Hertrich et al.)"
 readme = "readme.md"
-requires-python = ">=3.13"   # lo pide ddr/data3d.py
+requires-python = ">=3.13"
 dependencies = [
     "deepinv>=0.5.0",
-    "matplotlib>=3.11.2",    # las figuras de deepinv en variational_reconstruction.py
     "numpy>=2.5.5",
     "pillow>=13.0.0",
-    "scikit-image>=0.26.0",  # venía en el environment.yaml del original; este fork no lo importa
     "scipy>=1.18.1",
     "torch>=2.13.0",
     "torchvision>=0.28.0",
@@ -17,6 +15,6 @@ dependencies = [
     "wandb>=0.30.0",         # se apaga con --wandb no
 ]
 
-# Layout plano: `tdv/` y `ddr/` se importan desde la raíz, no hay paquete que instalar.
+# Layout plano: `tdv/` se importa desde la raíz, no hay paquete que instalar.
 [tool.uv]
 package = false

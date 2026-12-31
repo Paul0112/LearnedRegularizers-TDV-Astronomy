@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from deepinv.optim import Prior
 import math
 import os
 
@@ -18,7 +17,7 @@ def k1_norm_for(weights_path, problem="Denoising"):
     return "spectral_joint"
 
 
-class TDV(Prior):
+class TDV(nn.Module):
     """
     total deep variation (TDV) regularizer
     """
@@ -32,13 +31,10 @@ class TDV(Prior):
         zero_mean=True,
         num_scales=3,
         k1_norm="l2",
-        dim=2,
         pad_mode="zeros",
     ):
         super().__init__()
         assert k1_norm in ("l2", "spectral_joint")
-        if dim not in (2, 3):
-            raise ValueError(f"dim must be 2 or 3, got {dim}")
 
         self._fn = self.energy
 
@@ -49,12 +45,10 @@ class TDV(Prior):
         self.pot, self.act = lambda x: x**2 / 2, lambda x: x
         self.zero_mean = zero_mean
         self.num_scales = num_scales
-        self.dim = dim
         self.pad_mode = pad_mode
-        Conv = Conv2d if dim == 2 else Conv3d
 
         # construct the regularizer
-        self.K1 = Conv(
+        self.K1 = Conv2d(
             self.in_channels,
             self.num_features,
             3,
@@ -72,13 +66,12 @@ class TDV(Prior):
                     bound_norm=False,
                     invariant=False,
                     multiplier=self.multiplier,
-                    dim=dim,
                     pad_mode=pad_mode,
                 )
                 for _ in range(self.num_mb)
             ]
         )
-        self.KN = Conv(
+        self.KN = Conv2d(
             self.num_features,
             1,
             1,
@@ -98,7 +91,6 @@ class TDV(Prior):
     def grad(self, x, get_energy=False):
         x = self._transformation(x)
         if get_energy:
-            # sum over every non-batch axis: dim=(1, 2, 3) is silently wrong in 3D
             energy = self._potential(x).sum(dim=tuple(range(1, x.ndim)))
         # and its gradient
         x = self._activation(x)
@@ -168,12 +160,11 @@ class Softplus_fun2(torch.autograd.Function):
 
 class MicroBlock(nn.Module):
     def __init__(
-        self, num_features, bound_norm=False, invariant=False, dim=2, pad_mode="zeros"
+        self, num_features, bound_norm=False, invariant=False, pad_mode="zeros"
     ):
         super(MicroBlock, self).__init__()
-        Conv = Conv2d if dim == 2 else Conv3d
 
-        self.conv1 = Conv(
+        self.conv1 = Conv2d(
             num_features,
             num_features,
             kernel_size=3,
@@ -183,7 +174,7 @@ class MicroBlock(nn.Module):
             pad_mode=pad_mode,
         )
         self.act = Softplus2()
-        self.conv2 = Conv(
+        self.conv2 = Conv2d(
             num_features,
             num_features,
             kernel_size=3,
@@ -220,12 +211,9 @@ class MacroBlock(nn.Module):
         multiplier=1,
         bound_norm=False,
         invariant=False,
-        dim=2,
         pad_mode="zeros",
     ):
         super().__init__()
-        ConvDown = ConvScale2d if dim == 2 else ConvScale3d
-        ConvUp = ConvScaleTranspose2d if dim == 2 else ConvScaleTranspose3d
 
         self.num_scales = num_scales
 
@@ -238,14 +226,12 @@ class MacroBlock(nn.Module):
                         num_features * multiplier**i,
                         bound_norm=bound_norm,
                         invariant=invariant,
-                        dim=dim,
                         pad_mode=pad_mode,
                     ),
                     MicroBlock(
                         num_features * multiplier**i,
                         bound_norm=bound_norm,
                         invariant=invariant,
-                        dim=dim,
                         pad_mode=pad_mode,
                     ),
                 ]
@@ -259,7 +245,6 @@ class MacroBlock(nn.Module):
                         num_features * multiplier ** (num_scales - 1),
                         bound_norm=bound_norm,
                         invariant=invariant,
-                        dim=dim,
                         pad_mode=pad_mode,
                     )
                 ]
@@ -272,7 +257,7 @@ class MacroBlock(nn.Module):
         self.conv_up = []
         for i in range(1, num_scales):
             self.conv_down.append(
-                ConvDown(
+                ConvScale2d(
                     num_features * multiplier ** (i - 1),
                     num_features * multiplier**i,
                     kernel_size=3,
@@ -283,7 +268,7 @@ class MacroBlock(nn.Module):
                 )
             )
             self.conv_up.append(
-                ConvUp(
+                ConvScaleTranspose2d(
                     num_features * multiplier ** (i - 1),
                     num_features * multiplier**i,
                     kernel_size=3,

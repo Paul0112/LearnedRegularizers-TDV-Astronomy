@@ -3,12 +3,11 @@ import os
 import sys
 
 import torch
-from deepinv.optim import L2
-from deepinv.physics import Denoising
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tdv.bilevel_training import bilevel_training
 from tdv.model import TDV
+from tdv.operators import L2, Denoising
 from tdv.parameter_learning_wrapper import ParameterLearningWrapper
 from tdv.score_training import score_training_iterations
 
@@ -42,7 +41,7 @@ def test_metrics():
         assert need in k, (need, k)
 
     run = FakeRun()
-    bilevel_training(model(), Denoising(), L2(sigma=1.0), 1.0, data, data[:1], mode="JFB", lower_level_max_iter=8,
+    bilevel_training(model(), Denoising(), L2(), 1.0, data, data[:1], mode="JFB", lower_level_max_iter=8,
                      device="cpu", lr=1e-3, stages=[(2, 1e-3, False), (4, 1e-3, False), (6, 1e-4, False)],
                      val_every_iterations=2, sigma_range=(0.05, 0.15), sigma_val=[0.1], wandb_run=run)
     k = keys(run)

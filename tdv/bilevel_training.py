@@ -6,17 +6,32 @@ We refer to Section 3.1 of the paper and the references therein for theoretical 
 """
 
 import torch
-import numpy as np
 from tqdm import tqdm
-from deepinv.loss.metric import PSNR
-from deepinv.optim.utils import minres
+from .operators import psnr
 from .nmAPG import reconstruct_nmAPG
 import copy
 import os
 import time
 from .adabelief import AdaBelief
 from . import wandb_min
-from .noise import zone_noise
+from .noise import poisson_observation, validation_levels, level_name
+
+
+def cpu_minres(hvp, rhs, max_iter, tol):
+    """Solve the batched Hessian system as a single block-diagonal operator on CPU."""
+    from scipy.sparse.linalg import LinearOperator, minres
+
+    b = rhs.detach().numpy().reshape(-1)
+
+    def matvec(v):
+        x = torch.as_tensor(v, dtype=rhs.dtype).reshape_as(rhs)
+        return hvp(x).detach().numpy().reshape(-1)
+
+    matrix = LinearOperator((b.size, b.size), matvec=matvec, dtype=b.dtype)
+    q, info = minres(matrix, b, maxiter=max_iter, rtol=tol)
+    if info != 0:
+        raise RuntimeError(f"MINRES failed to converge in {info} iterations")
+    return torch.as_tensor(q, dtype=rhs.dtype).reshape_as(rhs)
 
 
 def lr_at(it, lr0, n0, n_total):
@@ -51,16 +66,16 @@ def bilevel_training(
     device="cuda" if torch.cuda.is_available() else "cpu",  # specifies the used device
     verbose=False,  # set True for a couple of debug prints during training
     validation_epochs=20,  # validation is done every validation_epochs epochs
-    logger=None,  # a logger object using the standard Python logging utilities
-    dynamic_range_psnr=False,  # use a PSNR with adaptive range for validation
+    logger=None,
     savestr=None,  # specify a path to save checkpoints
     upper_loss=lambda x, y: torch.sum(
-        ((x - y) ** 2).view(x.shape[0], -1), -1
+        ((x - y) ** 2).flatten(1), -1
     ),  # loss function used in the upper level problem
     # (sigma_min, sigma_max): blind noise, sigma uniform per sample (lmbd unchanged); None keeps the
     # noise of physics
     sigma_range=None,
-    zones=False,  # with sigma_range: the noise of noise.py (zones and correlated); the validation is always white
+    peak_range=None,
+    peak_val=None,
     sigma_val=None,  # noise levels of the validation (seeded, the same every time); selection by their mean PSNR
     wandb_run=None,  # a run from utils.wandb_min.open_run (None: no tracking)
     channels_last=False,  # NHWC memory format for the regularizer and the training batches
@@ -75,11 +90,16 @@ def bilevel_training(
     # with val_every_iterations and savestr, every validation leaves in savestr + "_state.pt" (the last one only)
     # what is needed to go on from there; True: go on from that file. The validation must fall at an end of epoch
     resume=False,
-    # regularizer -> dict of QSM metrics (qsm_tdv3d.evaluador), at the start and every qsm_every_epochs epochs. It only
-    # reports: the best network is still chosen by PSNR. With savestr, the weights of each evaluation are kept
-    evaluate_qsm=None,
-    qsm_every_epochs=1,
 ):
+    if mode == "IFT":
+        if torch.device(device).type == "cpu":
+            minres = cpu_minres
+        else:
+            from deepinv.optim.utils import minres
+    poisson = peak_range is not None
+    levels = validation_levels(peak_range, peak_val, sigma_range, sigma_val)
+    report_levels = levels is not None
+    levels = levels or [None]
     max_iterations = None
     if stages is not None:
         max_iterations = stages[-1][0]
@@ -134,15 +154,10 @@ def bilevel_training(
     scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=lr_decay)
     it = 0  # completed optimizer steps
     t_start = time.time()
-    # channels_last: NHWC for 2D images, NDHWC for 3D volumes (the model's dimension is read off its weights)
-    fmt = torch.channels_last_3d if any(p.ndim == 5 for p in regularizer.parameters()) else torch.channels_last
+    fmt = torch.channels_last
     if channels_last:
         regularizer.to(memory_format=fmt)
     last_val_it = -1
-    if dynamic_range_psnr:
-        psnr = PSNR(max_pixel=None)
-    else:
-        psnr = PSNR()
 
     loss_train = []
     loss_val = []
@@ -151,12 +166,6 @@ def bilevel_training(
 
     best_val_psnr = -float("inf")
     best_regularizer_state = copy.deepcopy(regularizer.state_dict())
-
-    def masked_psnr(xhat, x, m):
-        # PSNR (max 1) of the voxels inside the mask m, per sample
-        dims = tuple(range(1, x.ndim))
-        mse = (m * (xhat - x) ** 2).sum(dim=dims) / m.sum(dim=dims).clamp(min=1)
-        return 10 * torch.log10(1.0 / mse)
 
     def observe(x, sigma, generator=None):
         """y = A x + sigma * n with one sigma per sample. Blind: sigma only generates the data, as in
@@ -169,9 +178,7 @@ def bilevel_training(
         nonlocal best_val_psnr, best_regularizer_state
         regularizer.eval()
         with torch.no_grad():
-            # With variable noise: every validation at each level of sigma_val, with the same
-            # noise each time (a seeded generator per level), and the mean over the levels.
-            levels = [None] if sigma_val is None else list(sigma_val)
+            # Repeat each validation with identical observations.
             val_loss_epoch = 0
             val_psnr_epoch = 0
             psnr_levels = []
@@ -183,20 +190,14 @@ def bilevel_training(
                 for x_val in tqdm(
                     val_dataloader, desc=f"Epoch {epoch+1}/{epochs} - Val"
                 ):
-                    # items (x, m) (the 3D brains): the noisy input is masked, as in the ADMM, and the loss
-                    # and PSNR count only the voxels inside m
-                    m = None
-                    if isinstance(x_val, (list, tuple)):
-                        x_val, m = x_val
-                        m = m.to(device).to(torch.float32)
                     x_val = x_val.to(device).to(torch.float32)
                     if level is None:
                         y_val = physics(x_val)
+                    elif poisson:
+                        y_val = poisson_observation(x_val, (level, level), generator=gen)
                     else:
                         sigma = torch.full((x_val.shape[0],), level, device=device)
                         y_val = observe(x_val, sigma, generator=gen)
-                    if m is not None:
-                        y_val = y_val * m
                     x_val_noisy = physics.A_dagger(y_val)
 
                     x_recon_val = reconstruct_nmAPG(
@@ -212,12 +213,8 @@ def bilevel_training(
                         x_init=x_val_noisy,
                     )
 
-                    if m is None:
-                        loss_level += upper_loss(x_val, x_recon_val).mean().item()
-                        psnr_level += psnr(x_recon_val, x_val).mean().item()
-                    else:
-                        loss_level += upper_loss(m * x_val, m * x_recon_val).mean().item()
-                        psnr_level += masked_psnr(x_recon_val, x_val, m).mean().item()
+                    loss_level += upper_loss(x_val, x_recon_val).mean().item()
+                    psnr_level += psnr(x_recon_val, x_val).mean().item()
                 val_loss_epoch += loss_level / len(levels)
                 val_psnr_epoch += psnr_level / len(levels)
                 psnr_levels.append(psnr_level / len(val_dataloader))
@@ -226,9 +223,9 @@ def bilevel_training(
             mean_val_psnr = val_psnr_epoch / len(val_dataloader)
             loss_val.append(mean_val_loss)
             psnr_val.append(mean_val_psnr)
-            if sigma_val is not None:
+            if report_levels:
                 by_level = ", ".join(
-                    f"sigma {255 * l:.1f}/255: {p:.2f}"
+                    f"{level_name(l, poisson)}: {p:.2f}"
                     for l, p in zip(levels, psnr_levels)
                 )
                 print(f"[Epoch {epoch+1}] Val PSNR by level: {by_level}")
@@ -241,8 +238,8 @@ def bilevel_training(
                 print_str += f", it {it}, {hours:.2f} h, lr {optimizer.param_groups[0]['lr']:.3E}"
             print(print_str)
             wandb_min.log(wandb_run, {"val/psnr": mean_val_psnr, "val/loss": mean_val_loss, "wall_hours": hours,
-                                      **({f"val/psnr_sigma{255 * l:.3g}": p for l, p in zip(levels, psnr_levels)}
-                                         if sigma_val is not None else {})}, it)
+                                      **{f"val/psnr_{level_name(l, poisson)}": p
+                                         for l, p in zip(levels, psnr_levels) if l is not None}}, it)
 
             if savestr is not None:
                 torch.save(
@@ -278,20 +275,6 @@ def bilevel_training(
         torch.save(state, savestr + "_state.tmp")
         os.replace(savestr + "_state.tmp", savestr + "_state.pt")  # a cut while writing leaves the previous one
 
-    def report_qsm(epoch, it):
-        t0 = time.time()
-        metrics = evaluate_qsm(regularizer)
-        msg = f"[Epoch {epoch+1}] QSM: " + ", ".join(f"{k.removeprefix('qsm/')} {v:.4g}" for k, v in metrics.items())
-        msg += f", it {it}, {time.time() - t0:.0f} s"
-        print(msg, flush=True)
-        if logger is not None:
-            logger.info(msg)
-        wandb_min.log(wandb_run, metrics, it)
-        if savestr is not None:
-            torch.save(regularizer.state_dict(), f"{savestr}_it{it}.pt")
-
-    if evaluate_qsm is not None and not resume:
-        report_qsm(-1, 0)  # the starting point, before the long validation
     if resume:
         state = torch.load(savestr + "_state.pt", map_location="cpu")
         it = last_val_it = state["it"]
@@ -328,26 +311,19 @@ def bilevel_training(
             if lower_lr_from is not None:
                 for group in optimizer.param_groups:
                     group["lr"] = lr_at(it, lr, lower_lr_from, max_iterations)
-            m = None  # items (x, m), 3D: as in validate, the noisy input is masked and only the inside counts
-            if isinstance(x, (list, tuple)):
-                x, m = x
-                m = m.to(device).to(torch.float32)
             x = x.to(device).to(torch.float32)
             if channels_last:
                 x = x.contiguous(memory_format=fmt)
-            if sigma_range is None:
+            if poisson:
+                y = poisson_observation(x, peak_range)
+            elif sigma_range is None:
                 y = physics(x)
-            elif zones:
-                Ax = physics.A(x)
-                y = Ax + zone_noise(Ax, sigma_range)
             else:
                 # blind sigma, uniform per sample
                 sigma = sigma_range[0] + (sigma_range[1] - sigma_range[0]) * torch.rand(
                     x.shape[0], device=x.device
                 )
                 y = observe(x, sigma)
-            if m is not None:
-                y = y * m
             x_noisy = physics.A_dagger(y)
 
             tol_now, bf16_now = lower_level_tol_train, False
@@ -381,9 +357,9 @@ def bilevel_training(
             caps += x_stats["steps"] + 1 == lower_level_max_iter
 
             optimizer.zero_grad()
-            loss_fn = lambda x_in: (upper_loss(x, x_in) if m is None else upper_loss(m * x, m * x_in)).mean()
+            loss_fn = lambda x_in: upper_loss(x, x_in).mean()
             train_loss_epoch += loss_fn(x_recon).item()
-            train_psnr_epoch += (psnr(x_recon, x) if m is None else masked_psnr(x_recon, x, m)).mean().item()
+            train_psnr_epoch += psnr(x_recon, x).mean().item()
             progress_bar.set_description(
                 "used {0} of {1} steps, Loss: {2:.2E}, PSNR: {3:.2f}".format(
                     x_stats["steps"] + 1,
@@ -506,8 +482,6 @@ def bilevel_training(
         # ---- Validation ----
         if val_every_iterations is None and (epoch + 1) % validation_epochs == 0:
             validate(epoch, it)
-        if evaluate_qsm is not None and (epoch + 1) % qsm_every_epochs == 0:
-            report_qsm(epoch, it)
 
     if val_every_iterations is not None and last_val_it != it:
         validate_isolated(epochs - 1, it)

@@ -1,9 +1,8 @@
 import inspect
 import torch
-from deepinv.optim import Prior
 
 
-class ParameterLearningWrapper(Prior):
+class ParameterLearningWrapper(torch.nn.Module):
     def __init__(
         self,
         regularizer,  # regularizer which will be equiped with learnable regularization parameter and scaling

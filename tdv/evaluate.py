@@ -9,18 +9,18 @@ import numpy as np
 from torch.utils.data import DataLoader
 from .nmAPG import reconstruct_nmAPG
 import torch
-from deepinv.loss.metric import PSNR
+from .operators import psnr
+from .noise import poisson_observation
 from tqdm import tqdm
 
 from torchvision.utils import save_image
 import os
-from PIL import Image
 import time
 
 
 def evaluate(
-    physics,  # deepinv physics object defining forward operator and noise model
-    data_fidelity,  # deepinv data fidelity object defining the data fidelity term of the variational problem
+    physics,
+    data_fidelity,
     dataset,  # torch dataset object defining the used dataset on which we evaluate the regularizer
     regularizer,  # used regularizer
     lmbd,  # regularization parameter
@@ -28,7 +28,8 @@ def evaluate(
     max_iter,  # maximum number of iterations in the nmAPG
     tol,  # tolerance used in the stopping criterion of the nmAPG
     only_first=False,  # set to True for only evaluating the first image
-    adaptive_range=False,  # set to True to use a PSNR where the range is choosen adaptively (commenly used for CT)
+    seed=1,
+    peak=None,  # If provided, corrupt RGB with Poisson counts and keep the L2 data term.
     device="cuda" if torch.cuda.is_available() else "cpu",  # device
     verbose=False,  # set to True to print some stats (e.g. number of iterations used in the solver)
     save_path=None,  # specify a path to save the images (ground truth, measurements and reconstruction)
@@ -36,13 +37,9 @@ def evaluate(
 ):
 
     dataloader = DataLoader(dataset, batch_size=1, shuffle=False)
+    generator = torch.Generator(device=device).manual_seed(seed) if peak is not None else None
     if logger is not None:
         logger.info(f"Number of test images: {len(dataloader)}.")
-    if adaptive_range:
-        psnr = PSNR(max_pixel=None)
-    else:
-        psnr = PSNR()
-
     regularizer.eval()
     for p in regularizer.parameters():
         p.requires_grad_(False)
@@ -57,7 +54,7 @@ def evaluate(
     recon_out = None
     for i, x in (progress_bar := tqdm(enumerate(dataloader), total=len(dataloader))):
         x = x.to(torch.float32).to(device)
-        y = physics(x)
+        y = physics(x) if peak is None else poisson_observation(x, (peak, peak), generator=generator)
 
         t_start = time.time()
         recon, stats = reconstruct_nmAPG(
@@ -74,8 +71,8 @@ def evaluate(
         )
         t_end = time.time()
         times.append(t_end - t_start)
-        iters.append(stats["steps"])
-        Lip.append(stats["L"].cpu())
+        iters.append(stats["steps"] + 1)
+        Lip.append(stats["L"].mean().item())
         psnrs.append(psnr(recon, x).squeeze().item())
 
         if logger is not None:
